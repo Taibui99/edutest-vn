@@ -109,4 +109,18 @@ t("ô bảng có công thức $…$ vẫn render KaTeX", () => {
   assert.match(html, /<td><span class="katex">/);
 });
 
-console.log(`\n${passed}/14 QA-LATEX xanh`);
+t("hỗ trợ in đậm (**..**), in nghiêng (*..*), gạch chân (__..__ hoặc <u>..</u>)", () => {
+  const html1 = mathToHtml("Chọn phát biểu *sai* khi nói về");
+  assert.match(html1, /<em><strong>sai<\/strong><\/em>/);
+
+  const html2 = mathToHtml("Chọn câu **đúng** sau đây:");
+  assert.match(html2, /<strong>đúng<\/strong>/);
+
+  const html3 = mathToHtml("Đường nào <u>không</u> phù hợp?");
+  assert.match(html3, /<u>không<\/u>/);
+
+  const html4 = mathToHtml("Đường nào __không__ phù hợp?");
+  assert.match(html4, /<u>không<\/u>/);
+});
+
+console.log(`\n${passed}/15 QA-LATEX xanh`);

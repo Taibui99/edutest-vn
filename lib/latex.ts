@@ -62,6 +62,37 @@ export function hasTable(text: string | null | undefined): boolean {
   return text.split("\n").some((line) => TABLE_ROW_RE.test(line));
 }
 
+/** Có định dạng nhấn mạnh: in đậm, in nghiêng, gạch chân (vd: *sai*, **đúng**, <u>không</u>). */
+export function hasRichText(text: string | null | undefined): boolean {
+  if (!text) return false;
+  return /[*_~]|<\/?(?:u|b|strong|em|mark)>/i.test(text);
+}
+
+/** Format an toàn các thẻ nhấn mạnh inline (in đậm, in nghiêng, gạch chân, highlight) sau khi escape HTML */
+function formatRichText(s: string): string {
+  let res = escapeHtml(s);
+
+  // Khôi phục các thẻ HTML an toàn đã được escape
+  res = res
+    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gi, "<u>$1</u>")
+    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gi, "<strong>$1</strong>")
+    .replace(/&lt;strong&gt;(.*?)&lt;\/strong&gt;/gi, "<strong>$1</strong>")
+    .replace(/&lt;em&gt;(.*?)&lt;\/em&gt;/gi, "<em>$1</em>")
+    .replace(/&lt;mark&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="bg-yellow-200 dark:bg-yellow-900/40 px-1 rounded">$1</mark>');
+
+  // Markdown inline formatting:
+  // **in đậm** hoặc __gạch chân__
+  res = res
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_\n]+)__/g, "<u>$1</u>")
+    // *in nghiêng / nhấn mạnh* (chặn dính số liệu phép nhân: hỗ trợ vd *sai*, *không*)
+    .replace(/(?<=^|[\s(.,;:!?'"“])\*([^*\n\s][^*\n]*[^*\n\s]|\S)\*(?=$|[\s(.,;:!?'"”])/g, "<em><strong>$1</strong></em>")
+    // ~~gạch ngang~~
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+
+  return res;
+}
+
 /** Render chữ + công thức (giữ nguyên "\n" cho caller tự quyết định <br/>). */
 function renderInline(value: string): string {
   const out: string[] = [];
@@ -69,14 +100,14 @@ function renderInline(value: string): string {
   MATH_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = MATH_RE.exec(value)) !== null) {
-    if (m.index > last) out.push(escapeHtml(value.slice(last, m.index)));
+    if (m.index > last) out.push(formatRichText(value.slice(last, m.index)));
     const token = m[0];
     const isBlock = token.startsWith("$$") || token.startsWith("\\[");
     const body = isBlock ? token.slice(2, -2) : token.slice(1, -1);
     out.push(renderKaTeX(body, isBlock));
     last = m.index + token.length;
   }
-  if (last < value.length) out.push(escapeHtml(value.slice(last)));
+  if (last < value.length) out.push(formatRichText(value.slice(last)));
   return out.join("");
 }
 
@@ -114,7 +145,7 @@ export function mathToHtml(text: string | null | undefined): string {
   const value = text ?? "";
   if (!value) return "";
   const withTable = value.includes("|") && hasTable(value);
-  if (!hasMath(value) && !withTable) return escapeHtml(value).replace(/\n/g, "<br/>");
+  if (!hasMath(value) && !withTable && !hasRichText(value)) return escapeHtml(value).replace(/\n/g, "<br/>");
 
   const lines = value.split("\n");
   const out: string[] = [];

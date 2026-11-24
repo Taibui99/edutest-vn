@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ChevronUp, Clock, Eye, Flag, Hourglass, Menu, MinusCircle, RotateCcw, Send, TimerOff, Trophy, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ChevronUp, Clock, Eye, Flag, Hourglass, Menu, MinusCircle, RotateCcw, Send, TimerOff, Trophy, X, XCircle, ZoomIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MathText } from "@/components/ui/math-text";
 import { useToast } from "@/components/ui/toast";
@@ -130,6 +130,7 @@ function QuestionPalette({ orderedQuestions, current, setCurrent, marked, answer
    Khách không có tài khoản nên không vào được `/bang-dieu-khien/ket-qua`. */
 function GuestReview({ items }: { items: ReviewItem[] }) {
   const [open, setOpen] = useState(true);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   return (
     <div className="mt-5">
       <button
@@ -170,8 +171,22 @@ function GuestReview({ items }: { items: ReviewItem[] }) {
                 )}
                 <div className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-4">
               {q.grading.image && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={q.grading.image} alt="Hình minh hoạ câu hỏi" className="mb-2 max-h-64 w-auto rounded-lg border border-[var(--surface-border)] bg-white" />
+                <div className="relative group mb-3 inline-block max-w-full">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={q.grading.image}
+                    alt="Hình minh hoạ câu hỏi"
+                    onClick={() => setPreviewImage(q.grading.image)}
+                    className="max-h-[420px] w-auto max-w-full rounded-xl border border-[var(--surface-border)] bg-white shadow-sm cursor-zoom-in hover:opacity-95 transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImage(q.grading.image)}
+                    className="absolute bottom-2 right-2 bg-black/60 hover:bg-black/80 text-white text-xs px-2.5 py-1 rounded-lg backdrop-blur flex items-center gap-1 opacity-80 group-hover:opacity-100 transition"
+                  >
+                    <ZoomIn size={12} /> Phóng to
+                  </button>
+                </div>
               )}
               <div className="flex items-start gap-2 mb-2">
                 <span className={cn("shrink-0 w-5 h-5 rounded-full flex items-center justify-center", q.correct === null ? "bg-[var(--gray-200)]" : q.correct ? "bg-[var(--success-light)]" : "bg-[var(--danger-light)]")}>
@@ -244,6 +259,29 @@ function GuestReview({ items }: { items: ReviewItem[] }) {
       })}
         </div>
       )}
+
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 p-3 sm:p-6 backdrop-blur-sm cursor-zoom-out animate-in fade-in duration-150"
+          onClick={() => setPreviewImage(null)}
+        >
+          <div className="relative max-w-6xl max-h-[92vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewImage}
+              alt="Ảnh phóng to"
+              className="max-h-[85vh] max-w-full rounded-2xl bg-white shadow-2xl object-contain border border-white/20"
+            />
+            <button
+              type="button"
+              onClick={() => setPreviewImage(null)}
+              className="mt-3 bg-white/20 hover:bg-white/30 text-white font-medium text-xs px-4 py-2 rounded-full backdrop-blur transition flex items-center gap-1.5 shadow"
+            >
+              <X size={15} /> Đóng xem ảnh (hoặc bấm ra ngoài)
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -283,6 +321,7 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
   const [offline, setOffline] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [strictActive, setStrictActive] = useState(false);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const violationsRef = useRef(0);
   const multiTabRef = useRef(false);
 
@@ -896,8 +935,22 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
             )}
           </div>
             {question?.grading?.image && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={question.grading.image} alt="Hình minh hoạ câu hỏi" className="mb-4 max-h-80 w-auto rounded-xl border border-[var(--surface-border)] bg-white" />
+              <div className="relative group mb-5 inline-block max-w-full">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={question.grading.image}
+                  alt="Hình minh hoạ câu hỏi"
+                  onClick={() => setPreviewImage(question.grading?.image ?? null)}
+                  className="max-h-[480px] w-auto max-w-full rounded-2xl border border-[var(--surface-border)] bg-white shadow-sm cursor-zoom-in hover:opacity-95 transition"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(question.grading?.image ?? null)}
+                  className="absolute bottom-2.5 right-2.5 bg-black/60 hover:bg-black/80 text-white text-xs px-2.5 py-1.5 rounded-lg backdrop-blur flex items-center gap-1.5 opacity-85 group-hover:opacity-100 transition shadow"
+                >
+                  <ZoomIn size={13} /> Phóng to hình
+                </button>
+              </div>
             )}
             <p className="text-base font-medium leading-relaxed text-[var(--text-primary)] mb-5"><MathText text={question?.text} /></p>
 
@@ -934,6 +987,29 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
           </div>
         )}
       </div>
+
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 p-3 sm:p-6 backdrop-blur-sm cursor-zoom-out animate-in fade-in duration-150"
+          onClick={() => setPreviewImage(null)}
+        >
+          <div className="relative max-w-6xl max-h-[92vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewImage}
+              alt="Ảnh phóng to"
+              className="max-h-[85vh] max-w-full rounded-2xl bg-white shadow-2xl object-contain border border-white/20"
+            />
+            <button
+              type="button"
+              onClick={() => setPreviewImage(null)}
+              className="mt-3 bg-white/20 hover:bg-white/30 text-white font-medium text-xs px-4 py-2 rounded-full backdrop-blur transition flex items-center gap-1.5 shadow"
+            >
+              <X size={15} /> Đóng xem ảnh (hoặc bấm ra ngoài)
+            </button>
+          </div>
+        </div>
+      )}
 
       {showConfirm && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"><div className="bg-[var(--surface-card)] rounded-2xl p-6 max-w-sm w-full"><h3 className="font-bold mb-2">Xác nhận nộp bài?</h3><p className="text-sm text-[var(--text-secondary)] mb-5">Bạn còn {totalQuestions - answeredCount} câu chưa trả lời. Vẫn nộp bài?</p><div className="flex gap-3"><Button variant="outline" className="flex-1" onClick={() => setShowConfirm(false)}>Làm tiếp</Button><Button className="flex-1" onClick={() => submitExam(true)} loading={submitting}>Nộp bài</Button></div></div></div>}
       {showExitConfirm && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"><div className="bg-[var(--surface-card)] rounded-2xl p-6 max-w-sm w-full"><h3 className="font-bold mb-2">Thoát bài thi?</h3><p className="text-sm text-[var(--text-secondary)] mb-5">Bài làm sẽ được lưu tự động. Bạn có thể quay lại làm tiếp trong thời gian còn lại.</p><div className="flex gap-3"><Button variant="outline" className="flex-1" onClick={() => setShowExitConfirm(false)}>Ở lại</Button><Button className="flex-1" onClick={leaveExam}>Thoát</Button></div></div></div>}

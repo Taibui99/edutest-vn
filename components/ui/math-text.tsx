@@ -1,6 +1,6 @@
-import { mathToHtml, hasMath, hasTable } from "@/lib/latex";
+import { mathToHtml, hasMath, hasTable, hasRichText } from "@/lib/latex";
 
-export { hasMath, hasTable, mathToHtml };
+export { hasMath, hasTable, hasRichText, mathToHtml };
 
 interface MathTextProps {
   /** Nội dung có thể chứa `$…$` / `$$…$$`. */
@@ -11,13 +11,13 @@ interface MathTextProps {
 }
 
 /**
- * Render văn bản + công thức LaTeX. Dùng được ở cả server và client component.
- * Logic tách công thức nằm ở `lib/latex.ts` (có QA riêng).
+ * Render văn bản + công thức LaTeX + in đậm, in nghiêng, gạch chân (vd: *sai*, **đúng**, <u>không</u>).
+ * Dùng được ở cả server và client component.
  */
 export function MathText({ text, className, as = "span" }: MathTextProps) {
   const value = text ?? "";
   const Tag = as;
-  if (!hasMath(value) && !hasTable(value)) {
+  if (!hasMath(value) && !hasTable(value) && !hasRichText(value)) {
     return <Tag className={className}>{value}</Tag>;
   }
   return (
