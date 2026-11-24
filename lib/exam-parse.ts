@@ -665,7 +665,8 @@ export function parseExamText(
       cur.statementAnswers.push(stAns as unknown as boolean);
       continue;
     }
-    const expl = EXPL_RE.exec(rest);
+    // Lời giải/hướng dẫn giải: CHỈ nhận khi không phải dòng mở đầu câu hỏi (tránh nuốt "Câu 17. Giải thích vì sao...")
+    const expl = !opened ? EXPL_RE.exec(rest) : null;
     if (expl) {
       cur.inExplanation = true;
       if (expl[1].trim()) cur.explanation.push(expl[1].trim());

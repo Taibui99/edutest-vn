@@ -89,7 +89,10 @@ function tableRow(line: string): string[] {
     .map((c) => c.trim());
 }
 
-function renderTable(rows: string[][]): string {
+function renderTable(rawRows: string[][]): string {
+  // Lọc bỏ dòng phân cách markdown dạng "| --- | :---: |"
+  const rows = rawRows.filter((r) => !r.every((c) => /^[:\-\s]+$/.test(c)));
+  if (!rows.length) return "";
   const width = Math.max(1, ...rows.map((r) => r.length));
   const cell = (tag: "th" | "td", v: string | undefined) => `<${tag}>${renderInline(v ?? "")}</${tag}>`;
   const head = `<thead><tr>${Array.from({ length: width }, (_, j) => cell("th", rows[0]?.[j])).join("")}</tr></thead>`;
