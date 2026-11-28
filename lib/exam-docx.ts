@@ -149,10 +149,11 @@ function subdivideRuns(runs: Run[]): Run[] {
 /** Cắt 1 đoạn văn thành các lựa chọn A/B/C/D/E/F (nhiều đáp án hay nằm chung
  *  1 đoạn, cách nhau bằng tab). Giữ màu từng run để phát hiện đáp án tô màu,
  *  highlight, gạch chân hoặc in đậm ở chữ cái HOẶC ở nội dung. */
-function splitOptions(rawRuns: Run[]): OptionSeg[] {
+function splitOptions(rawRuns: Run[]): { stem?: string; segs: OptionSeg[] } {
   const runs = subdivideRuns(rawRuns);
   const segs: OptionSeg[] = [];
   let cur: Run[] = [];
+  let stem = "";
   const flush = () => {
     if (!cur.length) return;
     const text = cur.map((r) => r.text).join("").replace(/[ \t]+/g, " ").trim();
@@ -171,6 +172,8 @@ function splitOptions(rawRuns: Run[]): OptionSeg[] {
         hasUnderline,
         hasBold,
       });
+    } else if (segs.length === 0 && !stem) {
+      stem = text;
     }
     cur = [];
   };
@@ -193,7 +196,7 @@ function splitOptions(rawRuns: Run[]): OptionSeg[] {
     }
   }
 
-  return segs;
+  return { stem: stem || undefined, segs };
 }
 
 export interface DocxExtract {
@@ -518,26 +521,56 @@ export function extractDocxText(docxBuffer: Buffer): DocxExtract {
           isAnswerColor(r.color) ||
           r.highlight !== null,
       );
-      const segs = splitOptions(runs);
+      const { stem, segs } = splitOptions(runs);
+      if (stem) {
+        lines.push({ text: stem, marked: false, segs: [] });
+      }
       if (segs.length > 0) {
         allSegs.push(...segs);
         lines.push({ text: segs.map((s) => s.text).join("  "), marked: segs.some((s) => s.marked), segs });
-      } else if (markedTf && /^[a-d]\s*[.)]/.test(text)) {
-        lines.push({ text: `${text} ${ANSWER_MARK}`, marked: true, segs: [] });
-      } else {
-        lines.push({ text, marked: false, segs: [] });
+      } else if (!stem) {
+        if (markedTf && /^[a-d]\s*[.)]/.test(text)) {
+          lines.push({ text: `${text} ${ANSWER_MARK}`, marked: true, segs: [] });
+        } else {
+          lines.push({ text, marked: false, segs: [] });
+        }
       }
     }
 
-    // Chỉ đánh dấu khi đáp án tô màu/đánh dấu là thiểu số rõ rệt (tránh tài liệu tô màu toàn bộ):
-    const markedSegs = allSegs.filter((s) => s.marked).length;
-    const useMarks =
-      allSegs.length >= 2 &&
-      markedSegs > 0 &&
-      (allSegs.length <= 4 ? markedSegs === 1 : markedSegs <= Math.ceil(allSegs.length * 0.5));
+    // Xác định chiến lược nhận diện đáp án:
+    // 1. Nếu có highlight (tô vàng/xanh...) ở thiểu số lựa chọn (1..50%) -> highlight là marker chuẩn
+    const hlCount = allSegs.filter((s) => s.hasHighlight).length;
+    const useHighlight = hlCount > 0 && hlCount <= Math.ceil(allSegs.length * 0.5);
+
+    // 2. Nếu không có highlight, xét màu font (đỏ/xanh lá...)
+    // Chặn trường hợp toàn bộ lựa chọn A-D đều tô cùng 1 màu font (vd GV để font chữ màu xanh 0000FF cho đẹp)
+    const colorCount = allSegs.filter((s) => s.hasColor).length;
+    const useColor = !useHighlight && colorCount > 0 && colorCount <= Math.ceil(allSegs.length * 0.5);
+
+    // 3. Nếu không có cả hai, xét gạch chân/in đậm đơn lẻ
+    const underlineCount = allSegs.filter((s) => s.hasUnderline).length;
+    const useUnderline = !useHighlight && !useColor && underlineCount > 0 && underlineCount <= Math.ceil(allSegs.length * 0.5);
+    const boldCount = allSegs.filter((s) => s.hasBold).length;
+    const useBold = !useHighlight && !useColor && !useUnderline && boldCount > 0 && boldCount <= Math.ceil(allSegs.length * 0.5);
+
+    for (const s of allSegs) {
+      if (useHighlight) s.marked = s.hasHighlight;
+      else if (useColor) s.marked = s.hasColor;
+      else if (useUnderline) s.marked = s.hasUnderline;
+      else if (useBold) s.marked = s.hasBold;
+    }
+
+    // Cập nhật lại cờ marked của từng dòng theo lựa chọn con
+    for (const line of lines) {
+      if (line.segs.length > 0) {
+        line.marked = line.segs.some((s) => s.marked);
+      }
+    }
+
+    const useMarks = useHighlight || useColor || useUnderline || useBold;
 
     let marked = 0;
-    // Key độc lập cho đối chiếu: chữ cái + nội dung đáp án đỏ.
+    // Key độc lập cho đối chiếu: chữ cái + nội dung đáp án đỏ/highlight.
     const key: DocxKey[] = useMarks
       ? allSegs.filter((s) => s.marked).map((s) => ({ letter: s.letter, text: s.text }))
       : [];

@@ -35,7 +35,7 @@ const QNUM_RE =
   /^(?:câu\s*(?:hỏi\s*(?:số\s*)?|số\s*|đề\s*câu\s*)?|bài\s*(?:tập\s*)?|question\s*|q\s*\.?\s*|problem\s*|exercise\s*|task\s*)(\d{1,3})\s*(?:\(\s*(\d+(?:[.,]\d+)?)\s*(?:đ|điểm|pts?|points?|marks?)\s*\)|\([^)]*\))?\s*[:.\-–—)/]\s*(.*)$/i;
 const BARENUM_RE = /^(\d{1,3})\s*[.)]\s+(\S.*)$/;
 const ANSWER_RE =
-  /^(?:đáp\s*án(?:\s*(?:đúng|chuẩn|chi\s*tiết))?|dap\s*an|đ\/a|đa|kq|kết\s*quả|correct\s*answers?|answers?|ans\.?|key)\s*[:\-–—]\s*(.*)$/i;
+  /^(?:đáp\s*án(?:\s*(?:đúng|chuẩn|chi\s*tiết))?|đáp\s*số|đs\b|dap\s*an|đ\/a|đa|kq|kết\s*quả|correct\s*answers?|answers?|ans\.?|key)\s*[:\-–—]\s*(.*)$/i;
 /** Đáp án MCQ kiểu đề 2025: dòng riêng "Chọn D" / "Chọn B". */
 const CHOSEN_RE =
   /^(?:chọn(?:\s*(?:đáp\s*án|câu))?|lựa\s*chọn|chon|choose)\s*[:.\-–—]?\s*([A-Fa-f])\s*[.)]?\s*$/i;
@@ -524,7 +524,12 @@ export function parseExamText(
           );
     if (pm || rm || sm) {
       push();
-      if (pm) section = Number(pm[1]);
+      // Ưu tiên từ khóa nội dung phần nếu có (tránh "II. TRẢ LỜI NGẮN" bị gán nhầm sang Đúng/Sai)
+      if (/trả\s*lời\s*ngắn|short\s*answer/i.test(lineText)) section = 3;
+      else if (/tự\s*luận|essay/i.test(lineText)) section = 4;
+      else if (/đúng\s*[-–—/]?\s*sai|true\s*[-–—/]?\s*false/i.test(lineText)) section = 2;
+      else if (/trắc\s*nghiệm|multiple\s*choice/i.test(lineText)) section = 1;
+      else if (pm) section = Number(pm[1]);
       else if (rm?.[1] === "II") section = 2;
       else if (rm?.[1] === "III") section = 3;
       else if (rm?.[1] === "IV") section = 4;
