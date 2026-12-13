@@ -32,6 +32,7 @@ type Grading = {
   image?: string;
   passage?: { title: string; content: string };
   tfScoringMode?: "tiered" | "equal";
+  scaleToTen?: boolean;
 };
 interface Question { id?: string; type: QuestionType; question: string; options: string[]; answer: string; grading?: Grading; points: number }
 
@@ -85,12 +86,14 @@ function withAiMetadata(q: Question, source: { grading?: Grading | null; difficu
   const image = typeof fromGrading.image === "string" && fromGrading.image ? fromGrading.image : undefined;
   const passage = fromGrading.passage;
   const tfScoringMode = fromGrading.tfScoringMode;
-  if (!image && !difficulty && rubric.length === 0 && !passage && !tfScoringMode) return q;
+  const scaleToTen = fromGrading.scaleToTen;
+  if (!image && !difficulty && rubric.length === 0 && !passage && !tfScoringMode && !scaleToTen) return q;
   q.grading = {
     ...(q.grading ?? {}),
     ...(image ? { image } : {}),
     ...(passage ? { passage } : {}),
     ...(tfScoringMode ? { tfScoringMode } : {}),
+    ...(scaleToTen ? { scaleToTen: true } : {}),
     ...(difficulty ? { difficulty } : {}),
     ...(rubric.length ? { rubricPoints: rubric } : {}),
   };
@@ -266,6 +269,9 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
   const [showScore, setShowScore] = useState(draft?.showScore ?? initialExam?.showScoreImmediately ?? true);
   const [tfTieredScoring, setTfTieredScoring] = useState<boolean>(() =>
     (initialExam?.questions ?? []).some((q) => (q.grading as Grading | null | undefined)?.tfScoringMode === "tiered"),
+  );
+  const [scaleToTen, setScaleToTen] = useState<boolean>(() =>
+    (initialExam?.questions ?? []).some((q) => (q.grading as Grading | null | undefined)?.scaleToTen === true),
   );
   const [sectionPointInputs, setSectionPointInputs] = useState<Partial<Record<QuestionType, string>>>({});
   const [proctorMode, setProctorMode] = useState<ProctorMode>(() => {
@@ -505,14 +511,28 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
     setPublishing(true);
     const status = requestedStatus ?? currentStatus;
     const normalizedQuestions = questions.map((qq) => {
-      if (qq.type !== "true_false") return qq;
+      const scaleProp = scaleToTen ? { scaleToTen: true as const } : {};
+      if (qq.type !== "true_false") {
+        if (!scaleToTen && !qq.grading?.scaleToTen) return qq;
+        const nextGrading = { ...(qq.grading ?? {}) };
+        if (scaleToTen) nextGrading.scaleToTen = true;
+        else delete nextGrading.scaleToTen;
+        return { ...qq, grading: nextGrading };
+      }
       const isTiered = qq.grading?.tfScoringMode === "tiered";
       const base = isTiered ? 1 : qq.points > 0 ? qq.points : 1;
       const list = (qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 0.25 }])
         .map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : 0.25 }));
+      const nextGrading: Grading = {
+        ...qq.grading,
+        statements: list,
+        tfScoringMode: (isTiered ? "tiered" : "equal") as "tiered" | "equal",
+        ...scaleProp,
+      };
+      if (!scaleToTen) delete nextGrading.scaleToTen;
       return {
         ...qq,
-        grading: { ...qq.grading, statements: list, tfScoringMode: (isTiered ? "tiered" : "equal") as "tiered" | "equal" },
+        grading: nextGrading,
         points: isTiered ? 1 : tfStatementsTotal(list, base),
       };
     });
@@ -738,7 +758,7 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
                 })}
               </div>
             </div>
-            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Cấu hình bài thi</h3><div className="mb-4"><Select label="Chống gian lận khi thi" value={proctorMode} onChange={(v)=>setProctorMode(v as typeof proctorMode)} options={PROCTOR_MODES.map((m)=>({value:m,label:proctorModeLabel(m)}))}/><p className="mt-2 text-xs text-[var(--text-muted)]">{PROCTOR_MODE_DESCRIPTIONS[proctorMode]}</p></div><div className="flex flex-col gap-3 text-sm">{[{ value: shuffleQuestions, label: "Trộn câu hỏi", setter: setShuffleQuestions },{ value: shuffleAnswers, label: "Trộn đáp án", setter: setShuffleAnswers },{ value: allowGuest, label: "Cho phép khách làm bài", setter: setAllowGuest },{ value: showAnswers, label: "Cho xem đáp án sau khi nộp", setter: setShowAnswers },{ value: showScore, label: "Hiển thị điểm ngay sau khi nộp", setter: setShowScore }].map((c) => <div key={c.label} className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)]">{c.label}</span><Checkbox checked={c.value} onChange={c.setter}/></div>)}<div className="pt-2 border-t border-[var(--surface-border)]"><div className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)] font-medium">Tính điểm Đúng/Sai kiểu mới</span><Checkbox checked={tfTieredScoring} onChange={toggleTfTieredScoring}/></div><p className="mt-1 text-[11px] text-[var(--text-muted)]">Bật: 1 ý đúng = 10% (0,1đ), 2 ý = 25% (0,25đ), 3 ý = 50% (0,5đ), 4 ý = 100% (1,0đ). Tắt: chia đều từng ý.</p></div></div><div className="mt-4 border-t pt-4 text-xs text-[var(--text-muted)]"><div className="flex justify-between py-1"><span>Số câu</span><strong>{stats.total}</strong></div><div className="flex justify-between py-1"><span>Tổng điểm đề</span><strong className={Math.abs(stats.points - 10) > 1e-9 ? "text-[var(--warning)]" : "text-[var(--success)]"}>{stats.points}đ</strong></div>{Math.abs(stats.points - 10) > 1e-9 && <p className="pt-1 text-[11px] text-[var(--warning)]">Điểm = 10 − tổng điểm các câu/ý sai. Nên để tổng điểm đề = 10đ cho thang điểm chuẩn (đang {stats.points}đ).</p>}<div className="flex justify-between py-1"><span>Lỗi cần sửa</span><strong className={stats.errors?"text-[var(--danger)]":"text-[var(--success)]"}>{stats.errors}</strong></div></div></div>
+            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Cấu hình bài thi</h3><div className="mb-4"><Select label="Chống gian lận khi thi" value={proctorMode} onChange={(v)=>setProctorMode(v as typeof proctorMode)} options={PROCTOR_MODES.map((m)=>({value:m,label:proctorModeLabel(m)}))}/><p className="mt-2 text-xs text-[var(--text-muted)]">{PROCTOR_MODE_DESCRIPTIONS[proctorMode]}</p></div><div className="flex flex-col gap-3 text-sm">{[{ value: shuffleQuestions, label: "Trộn câu hỏi", setter: setShuffleQuestions },{ value: shuffleAnswers, label: "Trộn đáp án", setter: setShuffleAnswers },{ value: allowGuest, label: "Cho phép khách làm bài", setter: setAllowGuest },{ value: showAnswers, label: "Cho xem đáp án sau khi nộp", setter: setShowAnswers },{ value: showScore, label: "Hiển thị điểm ngay sau khi nộp", setter: setShowScore }].map((c) => <div key={c.label} className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)]">{c.label}</span><Checkbox checked={c.value} onChange={c.setter}/></div>)}<div className="pt-2 border-t border-[var(--surface-border)]"><div className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)] font-medium">Tính điểm Đúng/Sai kiểu mới</span><Checkbox checked={tfTieredScoring} onChange={toggleTfTieredScoring}/></div><p className="mt-1 text-[11px] text-[var(--text-muted)]">Bật: 1 ý đúng = 10% (0,1đ), 2 ý = 25% (0,25đ), 3 ý = 50% (0,5đ), 4 ý = 100% (1,0đ). Tắt: chia đều từng ý.</p></div><div className="pt-2 border-t border-[var(--surface-border)]"><div className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)] font-medium">Quy đổi điểm về thang 10</span><Checkbox checked={scaleToTen} onChange={setScaleToTen}/></div><p className="mt-1 text-[11px] text-[var(--text-muted)]">Bật: tự quy đổi tổng điểm về /10. Tắt: chấm đúng theo tổng điểm thực tế của đề (đang {stats.points}đ).</p></div></div><div className="mt-4 border-t pt-4 text-xs text-[var(--text-muted)]"><div className="flex justify-between py-1"><span>Số câu</span><strong>{stats.total}</strong></div><div className="flex justify-between py-1"><span>Tổng điểm đề</span><strong className="text-[var(--primary)]">{stats.points}đ</strong></div><div className="flex justify-between py-1"><span>Thang chấm</span><strong>{scaleToTen ? "10đ (quy đổi)" : `${stats.points}đ (thực tế)`}</strong></div><div className="flex justify-between py-1"><span>Lỗi cần sửa</span><strong className={stats.errors?"text-[var(--danger)]":"text-[var(--success)]"}>{stats.errors}</strong></div></div></div>
           </aside>
         </div>
       </div>

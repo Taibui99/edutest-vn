@@ -6,7 +6,19 @@ export type GradingPayload = {
    *  - "tiered": thang điểm 2025 (1 ý = 10%, 2 ý = 25%, 3 ý = 50%, 4 ý = 100%)
    *  - "equal" (mặc định): chia đều theo từng mệnh đề */
   tfScoringMode?: "tiered" | "equal";
+  /** Quy đổi tổng điểm về thang 10 khi chấm (mặc định false = giữ tổng điểm thực tế của đề). */
+  scaleToTen?: boolean;
 };
+
+export function isScaleToTenExam(questions: Array<{ grading?: unknown }>): boolean {
+  return questions.some((q) => (q.grading as GradingPayload | null | undefined)?.scaleToTen === true);
+}
+
+export function examMaxScore(questions: Array<{ points?: unknown; grading?: unknown }>): number {
+  if (isScaleToTenExam(questions)) return 10;
+  const total = questions.reduce((sum, q) => sum + pointsOf(q), 0);
+  return total > 0 ? Number(total.toFixed(2)) : 10;
+}
 
 export type AnswerValue = string | boolean[] | { statements?: boolean[]; text?: string } | Record<string, boolean>;
 
@@ -138,7 +150,8 @@ export function scoreSubmission<T extends { id: string; type: string; points?: u
   questions: T[],
   answers: Record<string, AnswerValue>,
   manual: Record<string, number> = {},
-): { score: number; correctCount: number } {
+  opts?: { scaleToTen?: boolean },
+): { score: number; totalPoints: number; correctCount: number } {
   let earned = 0;
   let total = 0;
   let correctCount = 0;
@@ -160,9 +173,10 @@ export function scoreSubmission<T extends { id: string; type: string; points?: u
       }
     }
   }
-  /* SCORE-1 — thang điểm 10 chuẩn hóa theo tỷ lệ điểm đạt trên tổng điểm đề.
-   * Ví dụ: Đạt 52/76 điểm -> (52 / 76) * 10 = 6.84 điểm (thay vì 10 - lost = 0 điểm).
-   * Khi tổng đề = 10 thì đúng bằng điểm đạt (earned). */
-  const score = total > 0 ? Number(Math.min(10, Math.max(0, (earned / total) * 10)).toFixed(2)) : 0;
-  return { score, correctCount };
+  const scaleToTen = opts?.scaleToTen ?? isScaleToTenExam(questions);
+  const totalPoints = Number(total.toFixed(2));
+  const score = scaleToTen
+    ? (total > 0 ? Number(Math.min(10, Math.max(0, (earned / total) * 10)).toFixed(2)) : 0)
+    : Number(Math.min(total, Math.max(0, earned)).toFixed(2));
+  return { score, totalPoints, correctCount };
 }

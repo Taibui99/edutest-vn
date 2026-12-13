@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { scoreSubmission, isQuestionCorrect, type AnswerValue, type GradingPayload } from "@/lib/grading";
+import { scoreSubmission, isQuestionCorrect, examMaxScore, type AnswerValue, type GradingPayload } from "@/lib/grading";
 import { ATTEMPT_GRACE_SECONDS, finalizeTimedOutAttempt, riskOfAttempt, currentIpHash } from "@/lib/attempt";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
@@ -185,6 +185,7 @@ export async function POST(request: NextRequest) {
   // GRADE-1: điểm có TRỌNG SỐ theo `points` từng câu (trước đây mọi câu bằng
   // nhau dù GV đã cấu hình điểm — đúng lỗi user báo "setting điểm không ăn").
   const { score, correctCount } = scoreSubmission(exam.questions, answers);
+  const maxScore = examMaxScore(exam.questions);
 
   // Dạng mảng: Prisma gửi cả gói trong MỘT round trip. Bản `async (tx) => ...`
   // trước đây phải tuần tự từng lệnh, mỗi lệnh ~1s+ trên Supabase.
@@ -215,7 +216,7 @@ export async function POST(request: NextRequest) {
   /* Chuông báo cho giáo viên: bắn rồi không đợi (fire-and-forget) để khỏi cộng
    * thêm 1 round trip vào đường nộp bài. Rớt thì mất 1 chuông, bài làm và điểm
    * đã chốt chắc ở transaction phía trên nên không ảnh hưởng gì. */
-  prisma.notification.create({ data: { userId: exam.teacherId, type: "exam_result", title: "Có người vừa nộp bài", message: `${participantName} vừa nộp bài "${exam.title}" — Điểm: ${score}/10`, link: `/bang-dieu-khien/de-thi/${exam.id}` } }).catch(() => {});
+  prisma.notification.create({ data: { userId: exam.teacherId, type: "exam_result", title: "Có người vừa nộp bài", message: `${participantName} vừa nộp bài "${exam.title}" — Điểm: ${score}/${maxScore}`, link: `/bang-dieu-khien/de-thi/${exam.id}` } }).catch(() => {});
 
   /* Màn kết quả của KHÁCH nằm ngay trong runner (khách không có /bang-dieu-khien),
    * nên trả kèm dữ liệu "Xem lại đáp án" — CHỈ khi giáo viên bật `showAnswers`
@@ -253,6 +254,7 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     submission,
+    maxScore,
     isGuest: Boolean(guestParticipantId),
     resultLink: guestParticipantId ? null : `/bang-dieu-khien/ket-qua/${submission.id}`,
     showAnswers: exam.showAnswers,

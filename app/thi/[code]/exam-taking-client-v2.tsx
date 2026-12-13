@@ -9,7 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import { TransitionOverlay } from "@/app/components/transition-overlay";
 import { cn } from "@/lib/cn";
 import { MAX_VIOLATIONS, resolveProctorMode, type ProctorEventType, type ProctorMode } from "@/lib/integrity";
-import { earnedPointsOf } from "@/lib/grading";
+import { earnedPointsOf, examMaxScore } from "@/lib/grading";
 
 /* GĐ0: `answer` và `statements[].answer`/`acceptedAnswers` KHÔNG còn được gửi cho
    học sinh (xem `page.tsx`) — payload RSC đọc được bằng mắt thường nên không
@@ -73,6 +73,7 @@ type ReviewItem = {
 
 type SubmissionResult = {
   score: number;
+  maxScore?: number;
   correctCount: number;
   totalQuestions: number;
   durationSeconds: number;
@@ -86,9 +87,10 @@ function formatTime(s: number) {
   return `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toString().padStart(2, "0")}`;
 }
 
-function scoreColor(score: number) {
-  if (score >= 8) return "var(--score-good)";
-  if (score >= 5) return "var(--score-mid)";
+function scoreColor(score: number, maxScore = 10) {
+  const pct = maxScore > 0 ? (score / maxScore) * 10 : score;
+  if (pct >= 8) return "var(--score-good)";
+  if (pct >= 5) return "var(--score-mid)";
   return "var(--score-bad)";
 }
 
@@ -469,6 +471,7 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
       }
       setResult({
         ...data.submission,
+        maxScore: data.maxScore,
         canRetry: data.canRetry,
         review: data.review,
       });
@@ -858,7 +861,8 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
   }
 
   if (result) {
-    const col = scoreColor(result.score);
+    const maxScore = result.maxScore ?? examMaxScore(exam.questions as Array<{ points?: unknown; grading?: unknown }>);
+    const col = scoreColor(result.score, maxScore);
     return (
       <div className="min-h-screen bg-[var(--surface-bg)] flex justify-center p-4">
         <TransitionOverlay show={retrying} label={exam.isGuest ? "Đang quay lại trang nhập tên…" : "Đang vào lại phòng thi…"} />
@@ -875,7 +879,7 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
             ) : (
               <>
                 <div className="w-20 h-20 rounded-full mx-auto mb-5 flex items-center justify-center" style={{ background: `color-mix(in srgb, ${col} 15%, transparent)` }}><Trophy size={36} style={{ color: col }} /></div>
-                <h1 className="text-3xl font-black tracking-tight tabular-nums mb-1" style={{ color: col }}>{result.score}/10</h1>
+                <h1 className="text-3xl font-black tracking-tight tabular-nums mb-1" style={{ color: col }}>{result.score}/{maxScore}</h1>
                 <p className="text-[var(--text-secondary)] text-sm mb-5">Đúng {result.correctCount}/{result.totalQuestions} câu · {formatTime(result.durationSeconds)}</p>
               </>
             )}

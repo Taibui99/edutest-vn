@@ -11,7 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { getSubjectColor } from "@/lib/subject";
-import { earnedPointsOf, isQuestionCorrect, type AnswerValue } from "@/lib/grading";
+import { earnedPointsOf, examMaxScore, isQuestionCorrect, type AnswerValue } from "@/lib/grading";
 import { MathText } from "@/components/ui/math-text";
 
 interface Question {
@@ -62,9 +62,10 @@ interface Submission {
   student: { id: string; name: string };
 }
 
-function ScoreGauge({ score }: { score: number }) {
-  const color = score >= 8 ? "var(--success)" : score >= 6.5 ? "var(--warning)" : "var(--danger)";
-  const grade = score >= 8.5 ? "Xuất sắc" : score >= 7 ? "Khá" : score >= 5 ? "Trung bình" : "Yếu";
+function ScoreGauge({ score, maxScore = 10 }: { score: number; maxScore?: number }) {
+  const pct = maxScore > 0 ? (score / maxScore) * 10 : score;
+  const color = pct >= 8 ? "var(--success)" : pct >= 6.5 ? "var(--warning)" : "var(--danger)";
+  const grade = pct >= 8.5 ? "Xuất sắc" : pct >= 7 ? "Khá" : pct >= 5 ? "Trung bình" : "Yếu";
   const C = 2 * Math.PI * 50;
 
   /* Đếm số chạy lên + vòng quét theo (ease-out ~1.2s). Người bật
@@ -103,7 +104,7 @@ function ScoreGauge({ score }: { score: number }) {
             cx="60" cy="60" r="50" fill="none"
             stroke={color} strokeWidth="10"
             strokeDasharray={`${C}`}
-            strokeDashoffset={`${C * (1 - shown / 10)}`}
+            strokeDashoffset={`${C * (1 - (maxScore > 0 ? shown / maxScore : 0))}`}
             strokeLinecap="round"
           />
         </svg>
@@ -111,7 +112,7 @@ function ScoreGauge({ score }: { score: number }) {
           <span className="text-3xl font-black tabular-nums tracking-tight" style={{ color }}>
             {done ? score : shown.toFixed(1)}
           </span>
-          <span className="text-xs text-[var(--text-muted)] font-semibold">/10</span>
+          <span className="text-xs text-[var(--text-muted)] font-semibold">/{maxScore}</span>
         </div>
       </div>
       <span className="text-sm font-black px-3 py-1 rounded-full" style={{ background: `color-mix(in srgb, ${color} 13%, transparent)`, color }}>
@@ -172,7 +173,7 @@ export default function ResultPage({ params }: { params: Promise<{ id: string }>
             <p className="text-sm text-[var(--text-muted)]">Giáo viên sẽ công bố điểm sau khi chấm bài.</p>
           </div>
         ) : (
-          <ScoreGauge key={sub.id} score={sub.score} />
+          <ScoreGauge key={sub.id} score={sub.score} maxScore={examMaxScore(sub.exam.questions)} />
         )}
 
         <div className="grid grid-cols-3 gap-3 mt-2">
