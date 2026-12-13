@@ -397,6 +397,89 @@ function parseAnswerTable(lines: string[]): Record<string, string> | null {
   return Object.keys(out).length ? out : null;
 }
 
+const ROMAN_SEC: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
+
+/**
+ * Đọc trang đáp án tách riêng ở cuối đề (dạng "HƯỚNG DẪN CHẤM VÀ ĐÁP ÁN CHI TIẾT"):
+ * tách theo từng PHẦN (I, II, III, IV) để tránh trùng số "Câu 1" giữa các phần,
+ * hỗ trợ cả bảng ngang (MCQ / Trả lời ngắn) lẫn ma trận Đúng/Sai (Lệnh hỏi | Câu 1 | Câu 2).
+ */
+function parseSectionedAnswerTables(keyLines: string[]): Map<number, Record<string, string>> {
+  const bySection = new Map<number, Record<string, string>>();
+  if (!keyLines.length) return bySection;
+
+  let curSection = 1;
+  const setAns = (sec: number, num: string, ans: string) => {
+    if (!num || !ans) return;
+    if (!bySection.has(sec)) bySection.set(sec, {});
+    bySection.get(sec)![num] = ans;
+  };
+
+  for (let i = 0; i < keyLines.length; i++) {
+    const line = keyLines[i].trim();
+    const secMatch = /^(?:phần|part|section)\s*([1234]|IV|III|II|I)\b/i.exec(line);
+    if (secMatch) {
+      const tok = secMatch[1].toUpperCase();
+      curSection = ROMAN_SEC[tok] ?? Number(tok);
+      if (/trả\s*lời\s*ngắn|short\s*answer/i.test(line)) curSection = 3;
+      else if (/đúng\s*[-–—/]?\s*sai|true\s*[-–—/]?\s*false/i.test(line)) curSection = 2;
+      else if (/tự\s*luận|essay/i.test(line)) curSection = 4;
+      continue;
+    }
+
+    if (!/^\|.*\|$/.test(line)) continue;
+    const block: string[][] = [];
+    while (i < keyLines.length && /^\|.*\|$/.test(keyLines[i].trim())) {
+      const cells = keyLines[i].trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+      if (!cells.every((c) => /^[:\-\s]+$/.test(c))) block.push(cells);
+      i++;
+    }
+    i--;
+    if (block.length < 2) continue;
+
+    const head = block[0];
+    // 1. Ma trận Đúng/Sai: | Lệnh hỏi | Câu 1 | Câu 2 | ... + các hàng a) b) c) d)
+    const isTfMatrix =
+      /lệnh\s*hỏi|ý/i.test(head[0] ?? "") ||
+      block.slice(1).some((r) => /^[a-d]\s*[.)]?\s*$/i.test(r[0] ?? ""));
+    if (isTfMatrix) {
+      const qCols: { col: number; num: string }[] = [];
+      for (let c = 1; c < head.length; c++) {
+        const nm = /^(?:câu|question|q)?\s*(\d{1,3})$/i.exec(head[c] ?? "");
+        if (nm) qCols.push({ col: c, num: nm[1] });
+      }
+      if (qCols.length) {
+        const tfRows = block.slice(1).filter((r) => /^[a-d]\s*[.)]?\s*$/i.test(r[0] ?? ""));
+        for (const qc of qCols) {
+          const vals: string[] = [];
+          for (const r of tfRows) {
+            const cell = (r[qc.col] ?? "").trim();
+            const m = /^(đúng|đ|true|t|sai|s|false|f)\b/i.exec(cell);
+            if (m) vals.push(/^(?:đ|t)/i.test(m[1]) ? "Đ" : "S");
+          }
+          if (vals.length >= 2) setAns(curSection, qc.num, vals.join(" - "));
+        }
+        continue;
+      }
+    }
+
+    // 2. Bảng ngang nhiều cột: hàng 0 là số câu ("Câu | 1 | 2 ..." hoặc "Câu | Câu 1 | Câu 2 ..."),
+    //    hàng tiếp theo là "Đáp án | B | A ..." hoặc "Đáp án | 45 | 525 ..."
+    for (let r = 0; r + 1 < block.length; r++) {
+      const rNums = block[r];
+      const rAns = block[r + 1];
+      if (!/^(?:đáp\s*án|đ\/a|answer|key)\b/i.test(rAns[0] ?? "")) continue;
+      for (let c = 1; c < Math.min(rNums.length, rAns.length); c++) {
+        const nm = /^(?:câu|question|q)?\s*(\d{1,3})$/i.exec(rNums[c] ?? "");
+        const ans = (rAns[c] ?? "").trim();
+        if (nm && ans) setAns(curSection, nm[1], ans);
+      }
+    }
+  }
+
+  return bySection;
+}
+
 /**
  * Đọc đề từ chữ đã bóc (DOCX/PDF text/dán) thành payload đúng khung SmartPayload
  * để màn review dùng lại y hệt. Ném lỗi khi không nhận diện được câu nào.
@@ -416,11 +499,16 @@ export function parseExamText(
     if (/^\|.*\|$/.test(t) && t.includes("|")) {
       const cells = t.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
       const nonEmpty = cells.filter(Boolean);
-      const hasOptionOrQ = nonEmpty.some(
-        (c) =>
-          /(?<=[\s.,;:()"'$]|^)[A-F][\.\)\:](?=[\sA-Za-zÀ-ỹ]|$)/i.test(c) ||
-          /(?:question|câu|bài|q\s*\.?)\s*\d+/i.test(c),
-      );
+      const isAnswerMatrixRow =
+        /^(?:lệnh\s*hỏi|câu|đáp\s*án|đ\/a|giải\s*thích|[a-d]\s*[.)])$/i.test(cells[0] ?? "") &&
+        cells.slice(1).every((c) => /^(?:(?:câu|question|q)\s*\d+|\d+|đúng.*|sai.*|[A-F]|\s*)$/i.test(c));
+      const hasOptionOrQ =
+        !isAnswerMatrixRow &&
+        nonEmpty.some(
+          (c) =>
+            /(?<=[\s.,;:()"'$]|^)[A-F][\.\)\:](?=[\sA-Za-zÀ-ỹ]|$)/.test(c) ||
+            (/(?:question|câu|bài|q\s*\.?)\s*\d+/i.test(c) && !/^(?:câu|question|q)\s*\d{1,3}$/i.test(c)),
+        );
       if (hasOptionOrQ) {
         // Cặp ô bảng đặc thù: ô 1 kết thúc bằng câu hỏi mới ("C. ... Question 12:"), ô 2 là "D. ..."
         if (
@@ -496,6 +584,7 @@ export function parseExamText(
   // đáp án" cuối bài (đáp án trả lời ngắn).
   let section = 1;
   const sectionRaw: string[] = [];
+  let answerKeyLines: string[] = [];
   const push = () => {
     if (cur) {
       segs.push(cur);
@@ -507,9 +596,22 @@ export function parseExamText(
     const { line: lineText, letter: rawLetter, marked: markedLine } = extractMarker(lines[i]);
     let letter = rawLetter;
 
-    // Chuyển phần thi: "Phần 2." / "Phần 3." / "II. TRẮC NGHIỆM ĐÚNG - SAI" / "Part 1" / "Section A" / "2. Trắc nghiệm đúng sai" —
+    // Gặp trang "HƯỚNG DẪN CHẤM VÀ ĐÁP ÁN CHI TIẾT" / "BẢNG ĐÁP ÁN" ở cuối đề → dừng tách câu hỏi,
+    // giữ phần còn lại để đọc đáp án theo từng phần.
+    if (
+      segs.length > 0 &&
+      /^(?:hướng\s*dẫn\s*chấm(?:\s+và\s+đáp\s*án)?|bảng\s*đáp\s*án|đáp\s*án\s*chi\s*tiết|đáp\s*án\s*(?:mã\s*đề|đề\s*thi|tham\s*khảo))\b/i.test(
+        lineText,
+      )
+    ) {
+      push();
+      answerKeyLines = lines.slice(i);
+      break;
+    }
+
+    // Chuyển phần thi: "Phần 2." / "PHẦN II" / "II. TRẮC NGHIỆM ĐÚNG - SAI" / "Part 1" / "Section A" —
     // chốt câu đang dở (dòng tiêu đề KHÔNG được dính vào câu trước).
-    const pm = /^(?:phần|part|section)\s*([1234])\b/i.exec(lineText);
+    const pm = /^(?:phần|part|section)\s*([1234]|IV|III|II|I)\b/i.exec(lineText);
     const rm =
       pm
         ? null
@@ -529,7 +631,10 @@ export function parseExamText(
       else if (/tự\s*luận|essay/i.test(lineText)) section = 4;
       else if (/đúng\s*[-–—/]?\s*sai|true\s*[-–—/]?\s*false/i.test(lineText)) section = 2;
       else if (/trắc\s*nghiệm|multiple\s*choice/i.test(lineText)) section = 1;
-      else if (pm) section = Number(pm[1]);
+      else if (pm) {
+        const tok = pm[1].toUpperCase();
+        section = ROMAN_SEC[tok] ?? Number(tok);
+      }
       else if (rm?.[1] === "II") section = 2;
       else if (rm?.[1] === "III") section = 3;
       else if (rm?.[1] === "IV") section = 4;
@@ -798,11 +903,11 @@ export function parseExamText(
   }
   push();
 
-  type Parsed = { q: SmartQuestion; number: number | null };
+  type Parsed = { q: SmartQuestion; number: number | null; section: number };
   const parsed: Parsed[] = [];
   for (const seg of segs) {
     const q = finalize(seg, issues);
-    if (q) parsed.push({ q, number: seg.number });
+    if (q) parsed.push({ q, number: seg.number, section: seg.section });
   }
 
   // Đề Thông tư 2025 (Phần 2 Đúng/Sai, Phần 3 trả lời ngắn) đánh số bằng
@@ -852,7 +957,7 @@ export function parseExamText(
       }
       seg.answerRaw = noteAns;
       const q = finalize(seg, issues);
-      if (q) parsed.push({ q, number: null });
+      if (q) parsed.push({ q, number: null, section: seg.section });
       // Dòng đáp án lọt vào stem trên thực tế thuộc câu TRƯỚC.
       if (stemAns != null && parsed.length >= 2) {
         const prev = parsed[parsed.length - 2].q;
@@ -887,6 +992,7 @@ export function parseExamText(
   let questions = parsed.map((p, i) => ({ ...p.q, index: i }));
 
   // Bảng đáp án cuối bài (dạng lưới table hoặc danh sách) — điền cho các câu còn thiếu
+  const sectionedKeys = parseSectionedAnswerTables(answerKeyLines);
   const fullTable = parseAnswerTable(lines) ?? parseAnswerTable(sectionRaw);
   const keyMap = detectAnswerKey(raw);
 
@@ -895,7 +1001,8 @@ export function parseExamText(
     const q = questions[i];
     if (q.type !== "true_false" || q.answer) continue;
     const n = parsed[i].number;
-    const rawTf = (n != null && fullTable ? fullTable[String(n)] : undefined) ?? (n != null && keyMap ? keyMap[String(n)] : undefined);
+    const secKey = n != null ? sectionedKeys.get(parsed[i].section)?.[String(n)] : undefined;
+    const rawTf = secKey ?? (n != null && fullTable ? fullTable[String(n)] : undefined) ?? (n != null && keyMap ? keyMap[String(n)] : undefined);
     if (rawTf) {
       const tokens = parseTfAnswerString(rawTf).filter((x): x is boolean => x !== null);
       const curGrading = (q.grading ?? {}) as { statements?: { text: string; answer?: boolean }[] };
@@ -912,7 +1019,19 @@ export function parseExamText(
   }
 
   // 2. Áp dụng cho Trả lời ngắn / Tự luận
-  if (fullTable) {
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    if (q.answer || (q.type !== "short_answer" && q.type !== "essay")) continue;
+    const n = parsed[i].number;
+    const secVal = n != null ? sectionedKeys.get(parsed[i].section)?.[String(n)] : undefined;
+    if (secVal && !/^[A-F]$/i.test(secVal)) {
+      q.answer = secVal;
+      q.type = "short_answer";
+      q.answerSource = "document";
+      q.needsReview = false;
+    }
+  }
+  if (fullTable && sectionedKeys.size === 0) {
     const ordered = Object.keys(fullTable)
       .sort((a, b) => Number(a) - Number(b))
       .map((k) => fullTable[k]);
@@ -933,15 +1052,17 @@ export function parseExamText(
   }
 
   // 3. Áp dụng cho Trắc nghiệm (MCQ)
-  if (keyMap || fullTable) {
+  if (sectionedKeys.size > 0 || keyMap || fullTable) {
     const combinedKey: Record<string, string> = { ...(fullTable ?? {}), ...(keyMap ?? {}) };
     const keyCount = Object.keys(combinedKey).length;
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (q.type !== "mcq" || q.answer) continue;
       const n = parsed[i].number;
+      const secLetter = n != null ? sectionedKeys.get(parsed[i].section)?.[String(n)] : undefined;
       const letter =
-        n != null ? combinedKey[String(n)] : keyCount === questions.length ? combinedKey[String(i + 1)] : undefined;
+        secLetter ??
+        (n != null ? combinedKey[String(n)] : keyCount === questions.length ? combinedKey[String(i + 1)] : undefined);
       const norm = normalizeMcqAnswer(letter, q.options.length);
       if (norm) {
         q.answer = norm;

@@ -28,6 +28,7 @@ type Exam = {
   id: string;
   title: string;
   subject: string;
+  description?: string | null;
   durationMinutes: number;
   joinCode: string;
   isGuest: boolean;
@@ -89,9 +90,35 @@ function scoreColor(score: number) {
   return "var(--score-bad)";
 }
 
+const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V"];
+const TYPE_LABELS: Record<string, string> = {
+  mcq: "Trắc nghiệm",
+  true_false: "Đúng / Sai",
+  short_answer: "Trả lời ngắn",
+  essay: "Tự luận",
+};
+
+function groupQuestionSections<T extends { id: string; type: string }>(questions: T[]) {
+  const sections: { roman: string; label: string; type: string; items: { q: T; idx: number }[] }[] = [];
+  const byId = new Map<string, { roman: string; label: string }>();
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    let sec = sections.find((s) => s.type === q.type);
+    if (!sec) {
+      const roman = ROMAN_NUMERALS[sections.length] ?? String(sections.length + 1);
+      const label = TYPE_LABELS[q.type] ?? "Câu hỏi";
+      sec = { roman, label, type: q.type, items: [] };
+      sections.push(sec);
+    }
+    sec.items.push({ q, idx: i });
+    byId.set(q.id, { roman: sec.roman, label: sec.label });
+  }
+  return { sections, byId };
+}
+
 /* RUNNER-1 — lưới câu hỏi dùng chung cho sidebar desktop và sheet mobile. */
 function QuestionPalette({ orderedQuestions, current, setCurrent, marked, answers, preview, totalQuestions, submitting, submitExam }: {
-  orderedQuestions: { id: string }[];
+  orderedQuestions: { id: string; type: string }[];
   current: number;
   setCurrent: (v: number | ((v: number) => number)) => void;
   marked: Record<string, boolean>;
@@ -101,20 +128,33 @@ function QuestionPalette({ orderedQuestions, current, setCurrent, marked, answer
   submitting: boolean;
   submitExam: (auto: boolean) => void;
 }) {
+  const { sections } = groupQuestionSections(orderedQuestions);
+  const multiSection = sections.length > 1;
   return (
     <div className="bg-[var(--surface-card)] rounded-2xl border border-[var(--surface-border)] p-4 lg:sticky lg:top-24">
       <p className="text-xs font-bold text-[var(--text-muted)] mb-3">CÂU HỎI</p>
-      <div className="grid grid-cols-5 gap-1.5 mb-3">
-        {orderedQuestions.map((q, i) => (
-          <button
-            key={q.id}
-            type="button"
-            onClick={() => setCurrent(i)}
-            aria-label={`Câu ${i + 1}${answers[q.id] ? " (đã trả lời)" : ""}`}
-            className={cn("aspect-square rounded-lg text-xs font-bold", current === i ? "bg-[var(--primary)] text-white" : marked[q.id] ? "bg-[var(--warning-light)] text-[var(--warning)] border border-[var(--warning-border)]" : answers[q.id] ? "bg-[var(--success-light)] text-[var(--success)] border border-[var(--success-light)]" : "bg-[var(--gray-100)] text-[var(--text-muted)] border border-[var(--surface-border)]")}
-          >
-            {i + 1}
-          </button>
+      <div className="flex flex-col gap-3 mb-3">
+        {sections.map((sec) => (
+          <div key={sec.type}>
+            {multiSection && (
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--primary)] mb-1.5">
+                Phần {sec.roman} · {sec.label}
+              </p>
+            )}
+            <div className="grid grid-cols-5 gap-1.5">
+              {sec.items.map(({ q, idx: i }) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => setCurrent(i)}
+                  aria-label={`Câu ${i + 1}${answers[q.id] ? " (đã trả lời)" : ""}`}
+                  className={cn("aspect-square rounded-lg text-xs font-bold", current === i ? "bg-[var(--primary)] text-white" : marked[q.id] ? "bg-[var(--warning-light)] text-[var(--warning)] border border-[var(--warning-border)]" : answers[q.id] ? "bg-[var(--success-light)] text-[var(--success)] border border-[var(--success-light)]" : "bg-[var(--gray-100)] text-[var(--text-muted)] border border-[var(--surface-border)]")}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)] mb-3">
@@ -305,6 +345,7 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
   const [result, setResult] = useState<SubmissionResult | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showExamNote, setShowExamNote] = useState(true);
   const [questionOrder, setQuestionOrder] = useState<number[] | null>(() => attempt?.questionOrder ?? null);
   const optionShuffleRef = useRef<Record<string, number[]>>(attempt?.optionOrder ?? {});
   const [violations, setViolations] = useState(0);
@@ -850,6 +891,9 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
   const progress = totalQuestions ? (answeredCount / totalQuestions) * 100 : 0;
   const isLow = remaining <= 60;
   const currentAnswer = answers[question?.id];
+  const { sections: examSections, byId: questionSectionMap } = groupQuestionSections(orderedQuestions);
+  const curSection = question ? questionSectionMap.get(question.id) : undefined;
+  const hasMultiSections = examSections.length > 1;
 
   return (
     <div className="min-h-screen bg-[var(--surface-bg)] flex flex-col">
@@ -911,6 +955,26 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
 
       <div className="flex-1 w-full max-w-5xl mx-auto flex flex-col lg:flex-row gap-5 p-4 pt-6">
         <main className="flex-1 min-w-0">
+          {exam.description?.trim() && (
+            <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setShowExamNote((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 text-left"
+              >
+                <span className="text-xs font-bold uppercase tracking-wide text-amber-900 flex items-center gap-1.5">
+                  <BookOpen size={14} className="text-amber-700 shrink-0" />
+                  Chú thích / Dữ liệu chung của đề
+                </span>
+                {showExamNote ? <ChevronUp size={15} className="text-amber-800 shrink-0" /> : <ChevronDown size={15} className="text-amber-800 shrink-0" />}
+              </button>
+              {showExamNote && (
+                <div className="mt-2 pt-2 border-t border-amber-200/70 text-xs sm:text-sm leading-relaxed text-amber-950 whitespace-pre-line">
+                  <MathText text={exam.description} />
+                </div>
+              )}
+            </div>
+          )}
           {question?.grading?.passage && (
             <div className="mb-4 rounded-2xl border-2 border-indigo-200 bg-gradient-to-br from-indigo-50/90 to-blue-50/50 p-5 shadow-sm">
               <div className="mb-2 flex items-center gap-2 font-bold text-indigo-900 text-sm sm:text-base">
@@ -927,7 +991,14 @@ export function ExamTakingClientV2({ exam, attempt, preview = false, backHref }:
           )}
           <div className="bg-[var(--surface-card)] border border-[var(--surface-border)] rounded-2xl p-5 sm:p-6 mb-4">
             <div className="flex items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-2 min-w-0"><span className="text-xs font-bold text-white bg-[var(--primary)] rounded-md px-2.5 py-1">Câu {current + 1}/{totalQuestions}</span><span className="text-xs font-semibold text-[var(--text-secondary)]">{question?.type === "mcq" ? "Trắc nghiệm" : question?.type === "true_false" ? "Đúng / Sai" : question?.type === "short_answer" ? "Trả lời ngắn" : "Tự luận"}</span></div>
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="text-xs font-bold text-white bg-[var(--primary)] rounded-md px-2.5 py-1">Câu {current + 1}/{totalQuestions}</span>
+              <span className="text-xs font-semibold text-[var(--primary)] bg-[var(--primary-light)] rounded-md px-2.5 py-1">
+                {hasMultiSections && curSection
+                  ? `Phần ${curSection.roman} · ${curSection.label}`
+                  : TYPE_LABELS[question?.type ?? ""] ?? "Câu hỏi"}
+              </span>
+            </div>
             {!preview && (
               <button type="button" onClick={toggleMark} className={cn("inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition shrink-0", marked[question?.id] ? "border-[var(--warning-border)] bg-[var(--warning-light)] text-[var(--warning)]" : "border-[var(--surface-border)] text-[var(--text-secondary)] hover:bg-[var(--gray-100)]")}>
                 <Flag size={12} className={marked[question?.id] ? "fill-[var(--warning)] text-[var(--warning)]" : ""} />{marked[question?.id] ? "Đã đánh dấu" : "Đánh dấu"}
