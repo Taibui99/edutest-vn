@@ -31,6 +31,7 @@ type Grading = {
   /** IMG-1 — URL ảnh minh hoạ cho câu hỏi (Supabase Storage công khai). */
   image?: string;
   passage?: { title: string; content: string };
+  tfScoringMode?: "tiered" | "equal";
 };
 interface Question { id?: string; type: QuestionType; question: string; options: string[]; answer: string; grading?: Grading; points: number }
 
@@ -259,6 +260,10 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
   const handleMaxAttempts = (v: number) => { if (v > 0) lastFiniteAttempts.current = v; setMaxAttempts(v); };
   const [showAnswers, setShowAnswers] = useState(draft?.showAnswers ?? initialExam?.showAnswers ?? true);
   const [showScore, setShowScore] = useState(draft?.showScore ?? initialExam?.showScoreImmediately ?? true);
+  const [tfTieredScoring, setTfTieredScoring] = useState<boolean>(() =>
+    (initialExam?.questions ?? []).some((q) => (q.grading as Grading | null | undefined)?.tfScoringMode === "tiered"),
+  );
+  const [sectionPointInputs, setSectionPointInputs] = useState<Partial<Record<QuestionType, string>>>({});
   const [proctorMode, setProctorMode] = useState<ProctorMode>(() => {
     const m = draft?.proctorMode ?? initialExam?.proctorMode ?? "";
     return (PROCTOR_MODES as readonly string[]).includes(m) ? (m as ProctorMode) : "off";
@@ -405,7 +410,47 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
 
   const applyImported = (parsed: { title?: unknown; questions?: unknown[] }) => {
     if (parsed.title) setTitle(String(parsed.title));
-    if (Array.isArray(parsed.questions)) setQuestions(parsed.questions.map(importedToQuestion));
+    if (Array.isArray(parsed.questions)) {
+      const next = parsed.questions.map(importedToQuestion).map((qq) =>
+        qq.type === "true_false"
+          ? { ...qq, grading: { ...qq.grading, tfScoringMode: (tfTieredScoring ? "tiered" : "equal") as "tiered" | "equal" } }
+          : qq,
+      );
+      setQuestions(next);
+    }
+  };
+
+  const toggleTfTieredScoring = (enabled: boolean) => {
+    setTfTieredScoring(enabled);
+    setQuestions((prev) =>
+      prev.map((qq) =>
+        qq.type === "true_false"
+          ? { ...qq, grading: { ...qq.grading, tfScoringMode: enabled ? "tiered" : "equal" } }
+          : qq,
+      ),
+    );
+  };
+
+  const applySectionPoints = (type: QuestionType, rawValue?: string) => {
+    const val = Number((rawValue ?? sectionPointInputs[type] ?? "").replace(",", "."));
+    if (!Number.isFinite(val) || val <= 0) return;
+    const rounded = Number(val.toFixed(4));
+    setQuestions((prev) =>
+      prev.map((qq) => {
+        if (qq.type !== type) return qq;
+        if (qq.type !== "true_false") return { ...qq, points: rounded };
+        const stmts = qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: rounded }];
+        const each = Number((rounded / stmts.length).toFixed(4));
+        return {
+          ...qq,
+          points: rounded,
+          grading: {
+            ...qq.grading,
+            statements: stmts.map((s) => ({ ...s, points: each })),
+          },
+        };
+      }),
+    );
   };
 
   const saveExam = async (requestedStatus?: "published" | "draft") => {
@@ -420,7 +465,11 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
       // đều theo điểm câu — tránh việc tổng điểm câu bị "phồng" mỗi lần lưu.
       const list = (qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 1 }])
         .map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : 1 }));
-      return { ...qq, grading: { ...qq.grading, statements: list }, points: tfStatementsTotal(list, base) };
+      return {
+        ...qq,
+        grading: { ...qq.grading, statements: list, tfScoringMode: tfTieredScoring ? "tiered" : "equal" },
+        points: tfStatementsTotal(list, base),
+      };
     });
     const payload = { title: title.trim(), subject, description: description.trim() || undefined, durationMinutes: Number(duration), shuffleQuestions, shuffleAnswers, allowGuestAttempts: allowGuest, maxAttempts, showAnswers, showScoreImmediately: showScore, proctorMode, openAt: openAt ? new Date(openAt).toISOString() : null, closeAt: closeAt ? new Date(closeAt).toISOString() : null, status, questions: normalizedQuestions };
     try {
@@ -567,8 +616,44 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
           </section>
 
           <aside className="flex flex-col gap-5 xl:sticky xl:top-5 xl:self-start xl:max-h-[calc(100vh-2.5rem)] xl:overflow-y-auto xl:pr-1.5 xl:pb-8">
-            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Thông tin đề</h3><div className="flex flex-col gap-4"><Input label="Tên đề thi" value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="VD: Kiểm tra chương 1"/><Select label="Môn học" value={subject} onChange={(v)=>setSubject(v)} options={SUBJECTS.map((s)=>({value:s,label:s}))} placeholder="Chọn môn học"/><Input label="Mô tả / hướng dẫn" value={description} onChange={(e)=>setDescription(e.target.value)} placeholder="Hướng dẫn ngắn cho học sinh"/><Select label="Thời gian" value={duration} onChange={(v)=>setDuration(v)} options={DURATION_OPTIONS}/>{maxAttempts > 0 ? <NumberInput label="Số lần làm tối đa" value={maxAttempts} onChange={handleMaxAttempts} min={1} max={20} hint="Học sinh có thể làm lại tối đa số lần này" /> : <div className="flex flex-col gap-1.5"><span className="text-sm font-medium text-[var(--text-secondary)]">Số lần làm tối đa</span><div className="h-11 sm:h-9 flex items-center rounded-lg border border-dashed border-[var(--surface-border)] bg-[var(--surface-input)] px-3 text-sm font-semibold text-[var(--primary)]">Không giới hạn</div><p className="text-xs text-[var(--text-muted)]">Học sinh được làm lại bao nhiêu lần cũng được</p></div>}<div className="flex items-center justify-between gap-3"><span className="text-sm text-[var(--text-secondary)]">Không giới hạn lượt làm</span><Checkbox checked={maxAttempts <= 0} onChange={(v) => setMaxAttempts(v ? 0 : (lastFiniteAttempts.current || 1))} /></div></div><div className="mt-4 border-t pt-4 flex flex-col gap-3"><p className="text-xs font-bold text-[var(--text-secondary)]">Lịch mở / đóng đề (bỏ trống = luôn mở)</p><DateField label="Mở đề" value={openAt} onChange={(e)=>setOpenAt(e.target.value)}/><DateField label="Đóng đề" value={closeAt} onChange={(e)=>setCloseAt(e.target.value)}/></div></div>
-            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Cấu hình bài thi</h3><div className="mb-4"><Select label="Chống gian lận khi thi" value={proctorMode} onChange={(v)=>setProctorMode(v as typeof proctorMode)} options={PROCTOR_MODES.map((m)=>({value:m,label:proctorModeLabel(m)}))}/><p className="mt-2 text-xs text-[var(--text-muted)]">{PROCTOR_MODE_DESCRIPTIONS[proctorMode]}</p></div><div className="flex flex-col gap-3 text-sm">{[{ value: shuffleQuestions, label: "Trộn câu hỏi", setter: setShuffleQuestions },{ value: shuffleAnswers, label: "Trộn đáp án", setter: setShuffleAnswers },{ value: allowGuest, label: "Cho phép khách làm bài", setter: setAllowGuest },{ value: showAnswers, label: "Cho xem đáp án sau khi nộp", setter: setShowAnswers },{ value: showScore, label: "Hiển thị điểm ngay sau khi nộp", setter: setShowScore }].map((c) => <div key={c.label} className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)]">{c.label}</span><Checkbox checked={c.value} onChange={c.setter}/></div>)}</div><div className="mt-4 border-t pt-4 text-xs text-[var(--text-muted)]"><div className="flex justify-between py-1"><span>Số câu</span><strong>{stats.total}</strong></div><div className="flex justify-between py-1"><span>Tổng điểm đề</span><strong className={Math.abs(stats.points - 10) > 1e-9 ? "text-[var(--warning)]" : "text-[var(--success)]"}>{stats.points}đ</strong></div>{Math.abs(stats.points - 10) > 1e-9 && <p className="pt-1 text-[11px] text-[var(--warning)]">Điểm = 10 − tổng điểm các câu/ý sai. Nên để tổng điểm đề = 10đ cho thang điểm chuẩn (đang {stats.points}đ).</p>}<div className="flex justify-between py-1"><span>Lỗi cần sửa</span><strong className={stats.errors?"text-[var(--danger)]":"text-[var(--success)]"}>{stats.errors}</strong></div></div></div>
+            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Thông tin đề</h3><div className="flex flex-col gap-4"><Input label="Tên đề thi" value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="VD: Kiểm tra chương 1"/><Select label="Môn học" value={subject} onChange={(v)=>setSubject(v)} options={SUBJECTS.map((s)=>({value:s,label:s}))} placeholder="Chọn môn học"/><div className="flex flex-col gap-1.5"><label className="text-sm font-medium text-[var(--text-secondary)]">Chú thích / Dữ liệu chung của đề</label><textarea rows={3} value={description} onChange={(e)=>setDescription(e.target.value)} placeholder="VD: Cho biết $R = 8,31\text{ J/(mol.K)}$; $N_A = 6,02 \cdot 10^{23}\text{ mol}^{-1}$..." className="w-full rounded-xl border border-[var(--surface-border)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--primary)] resize-y" />{description.trim() && hasMath(description) && <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950"><MathText text={description} /></div>}<p className="text-[11px] text-[var(--text-muted)]">Hiển thị ở đầu bài thi cho học sinh xem khi làm bài (hỗ trợ LaTeX $...$).</p></div><Select label="Thời gian" value={duration} onChange={(v)=>setDuration(v)} options={DURATION_OPTIONS}/>{maxAttempts > 0 ? <NumberInput label="Số lần làm tối đa" value={maxAttempts} onChange={handleMaxAttempts} min={1} max={20} hint="Học sinh có thể làm lại tối đa số lần này" /> : <div className="flex flex-col gap-1.5"><span className="text-sm font-medium text-[var(--text-secondary)]">Số lần làm tối đa</span><div className="h-11 sm:h-9 flex items-center rounded-lg border border-dashed border-[var(--surface-border)] bg-[var(--surface-input)] px-3 text-sm font-semibold text-[var(--primary)]">Không giới hạn</div><p className="text-xs text-[var(--text-muted)]">Học sinh được làm lại bao nhiêu lần cũng được</p></div>}<div className="flex items-center justify-between gap-3"><span className="text-sm text-[var(--text-secondary)]">Không giới hạn lượt làm</span><Checkbox checked={maxAttempts <= 0} onChange={(v) => setMaxAttempts(v ? 0 : (lastFiniteAttempts.current || 1))} /></div></div><div className="mt-4 border-t pt-4 flex flex-col gap-3"><p className="text-xs font-bold text-[var(--text-secondary)]">Lịch mở / đóng đề (bỏ trống = luôn mở)</p><DateField label="Mở đề" value={openAt} onChange={(e)=>setOpenAt(e.target.value)}/><DateField label="Đóng đề" value={closeAt} onChange={(e)=>setCloseAt(e.target.value)}/></div></div>
+            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm">
+              <h3 className="mb-3 text-sm font-black">Chỉnh điểm nhanh theo phần</h3>
+              <div className="flex flex-col gap-2.5 text-xs">
+                {(["mcq", "true_false", "short_answer", "essay"] as QuestionType[]).map((t) => {
+                  const group = questions.filter((q) => q.type === t);
+                  if (!group.length) return null;
+                  const subTotal = Number(group.reduce((s, q) => s + (q.points || 0), 0).toFixed(2));
+                  const label = t === "mcq" ? "Trắc nghiệm" : t === "true_false" ? "Đúng / Sai" : t === "short_answer" ? "Trả lời ngắn" : "Tự luận";
+                  const val = sectionPointInputs[t] ?? String(group[0].points ?? 1);
+                  return (
+                    <div key={t} className="rounded-xl border border-[var(--surface-border)] bg-[var(--gray-50)] p-2.5">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="font-bold text-[var(--text-primary)]">{label} ({group.length} câu)</span>
+                        <span className="font-semibold text-[var(--primary)]">= {subTotal}đ</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0.05"
+                          value={val}
+                          onChange={(e) => setSectionPointInputs((p) => ({ ...p, [t]: e.target.value }))}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applySectionPoints(t); } }}
+                          className="h-8 w-20 rounded-lg border border-[var(--surface-border)] bg-white px-2 text-xs font-semibold outline-none focus:border-[var(--primary)]"
+                          aria-label={`Điểm mỗi câu ${label}`}
+                        />
+                        <span className="text-[11px] text-[var(--text-muted)]">đ/câu</span>
+                        <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[11px]" onClick={() => applySectionPoints(t, val)}>
+                          Áp dụng
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm"><h3 className="mb-4 text-sm font-black">Cấu hình bài thi</h3><div className="mb-4"><Select label="Chống gian lận khi thi" value={proctorMode} onChange={(v)=>setProctorMode(v as typeof proctorMode)} options={PROCTOR_MODES.map((m)=>({value:m,label:proctorModeLabel(m)}))}/><p className="mt-2 text-xs text-[var(--text-muted)]">{PROCTOR_MODE_DESCRIPTIONS[proctorMode]}</p></div><div className="flex flex-col gap-3 text-sm">{[{ value: shuffleQuestions, label: "Trộn câu hỏi", setter: setShuffleQuestions },{ value: shuffleAnswers, label: "Trộn đáp án", setter: setShuffleAnswers },{ value: allowGuest, label: "Cho phép khách làm bài", setter: setAllowGuest },{ value: showAnswers, label: "Cho xem đáp án sau khi nộp", setter: setShowAnswers },{ value: showScore, label: "Hiển thị điểm ngay sau khi nộp", setter: setShowScore }].map((c) => <div key={c.label} className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)]">{c.label}</span><Checkbox checked={c.value} onChange={c.setter}/></div>)}<div className="pt-2 border-t border-[var(--surface-border)]"><div className="flex items-center justify-between gap-3"><span className="text-[var(--text-secondary)] font-medium">Tính điểm Đúng/Sai kiểu mới</span><Checkbox checked={tfTieredScoring} onChange={toggleTfTieredScoring}/></div><p className="mt-1 text-[11px] text-[var(--text-muted)]">Bật: 1 ý đúng = 10% (0,1đ), 2 ý = 25% (0,25đ), 3 ý = 50% (0,5đ), 4 ý = 100% (1,0đ). Tắt: chia đều từng ý.</p></div></div><div className="mt-4 border-t pt-4 text-xs text-[var(--text-muted)]"><div className="flex justify-between py-1"><span>Số câu</span><strong>{stats.total}</strong></div><div className="flex justify-between py-1"><span>Tổng điểm đề</span><strong className={Math.abs(stats.points - 10) > 1e-9 ? "text-[var(--warning)]" : "text-[var(--success)]"}>{stats.points}đ</strong></div>{Math.abs(stats.points - 10) > 1e-9 && <p className="pt-1 text-[11px] text-[var(--warning)]">Điểm = 10 − tổng điểm các câu/ý sai. Nên để tổng điểm đề = 10đ cho thang điểm chuẩn (đang {stats.points}đ).</p>}<div className="flex justify-between py-1"><span>Lỗi cần sửa</span><strong className={stats.errors?"text-[var(--danger)]":"text-[var(--success)]"}>{stats.errors}</strong></div></div></div>
           </aside>
         </div>
       </div>

@@ -2,6 +2,10 @@ export type GradingPayload = {
   statements?: Array<{ text?: string; answer?: boolean; points?: number }>;
   acceptedAnswers?: string[];
   image?: string;
+  /** Cách tính điểm Đúng/Sai:
+   *  - "tiered": thang điểm 2025 (1 ý = 10%, 2 ý = 25%, 3 ý = 50%, 4 ý = 100%)
+   *  - "equal" (mặc định): chia đều theo từng mệnh đề */
+  tfScoringMode?: "tiered" | "equal";
 };
 
 export type AnswerValue = string | boolean[] | { statements?: boolean[]; text?: string } | Record<string, boolean>;
@@ -45,7 +49,9 @@ function statementPointsArray(question: { points?: unknown; grading?: unknown })
   return raw.map((v) => (v / sum) * total);
 }
 
-/** Điểm thực nhận của một câu (0 → điểm câu). Đúng/Sai cộng điểm từng mệnh đề đúng. */
+const TIERED_TF_RATIOS: Record<number, number> = { 0: 0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1 };
+
+/** Điểm thực nhận của một câu (0 → điểm câu). Đúng/Sai hỗ trợ cả cộng đều từng mệnh đề lẫn thang 2025 (0,1 - 0,25 - 0,5 - 1,0). */
 export function earnedPointsOf(
   question: { type: string; answer?: string | null; points?: unknown; grading?: unknown },
   selected: AnswerValue | undefined,
@@ -53,13 +59,31 @@ export function earnedPointsOf(
   const pts = pointsOf(question);
   if (question.type === "essay") return 0;
   if (question.type === "true_false") {
-    const expected = ((question.grading as GradingPayload | null | undefined)?.statements || []).map((s) => Boolean(s.answer));
+    const grading = question.grading as GradingPayload | null | undefined;
+    const expected = (grading?.statements || []).map((s) => Boolean(s.answer));
     if (!expected.length) return 0;
-    const actual = toBooleanArray(typeof selected === "string" ? undefined : selected);
+    const asObj = selected && typeof selected === "object" && !Array.isArray(selected) && !Array.isArray((selected as { statements?: boolean[] }).statements)
+      ? (selected as Record<string, unknown>)
+      : null;
+    const actualArr = asObj ? null : toBooleanArray(typeof selected === "string" ? undefined : selected);
+    const isMatch = (index: number, value: boolean) => {
+      if (asObj) {
+        const raw = asObj[String(index)];
+        return typeof raw === "boolean" ? raw === value : false;
+      }
+      return actualArr?.[index] === value;
+    };
+
+    if (grading?.tfScoringMode === "tiered" && expected.length === 4) {
+      const correctCount = expected.filter((value, index) => isMatch(index, value)).length;
+      const ratio = TIERED_TF_RATIOS[correctCount] ?? 0;
+      return Number((pts * ratio).toFixed(4));
+    }
+
     const weights = statementPointsArray(question);
     let earned = 0;
     expected.forEach((value, index) => {
-      if (actual[index] === value) earned += weights[index] || 0;
+      if (isMatch(index, value)) earned += weights[index] || 0;
     });
     return Math.min(pts, earned);
   }
