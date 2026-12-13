@@ -84,11 +84,13 @@ function withAiMetadata(q: Question, source: { grading?: Grading | null; difficu
   // IMG-1 — giữ ảnh minh hoạ khi mở lại đề đã lưu hoặc khi import.
   const image = typeof fromGrading.image === "string" && fromGrading.image ? fromGrading.image : undefined;
   const passage = fromGrading.passage;
-  if (!image && !difficulty && rubric.length === 0 && !passage) return q;
+  const tfScoringMode = fromGrading.tfScoringMode;
+  if (!image && !difficulty && rubric.length === 0 && !passage && !tfScoringMode) return q;
   q.grading = {
     ...(q.grading ?? {}),
     ...(image ? { image } : {}),
     ...(passage ? { passage } : {}),
+    ...(tfScoringMode ? { tfScoringMode } : {}),
     ...(difficulty ? { difficulty } : {}),
     ...(rubric.length ? { rubricPoints: rubric } : {}),
   };
@@ -160,10 +162,12 @@ async function downscaleImage(file: File): Promise<File> {
 function dbToQuestion(raw: DbQuestion): Question {
   const type = ["mcq","true_false","short_answer","essay"].includes(raw.type) ? (raw.type as QuestionType) : "mcq";
   if (type === "true_false") {
-    const statements = (raw.grading as { statements?: Statement[] } | null | undefined)?.statements;
-    const base = Number(raw.points) > 0 ? Number(raw.points) : 1;
+    const rawGrading = raw.grading as { statements?: Statement[]; tfScoringMode?: "tiered" | "equal" } | null | undefined;
+    const statements = rawGrading?.statements;
+    const isTiered = rawGrading?.tfScoringMode === "tiered";
+    const base = isTiered ? 1 : Number(raw.points) > 0 ? Number(raw.points) : 1;
     const list = withStatementPoints(Array.isArray(statements) && statements.length ? statements : [{ text: "", answer: true }], base);
-    return withAiMetadata({ id: raw.id, type, question: raw.text, options: [], answer: raw.answer || "", grading: { statements: list }, points: tfStatementsTotal(list, base) }, { grading: raw.grading as Grading | null });
+    return withAiMetadata({ id: raw.id, type, question: raw.text, options: [], answer: raw.answer || "", grading: { statements: list, ...(rawGrading?.tfScoringMode ? { tfScoringMode: rawGrading.tfScoringMode } : {}) }, points: isTiered ? 1 : tfStatementsTotal(list, base) }, { grading: raw.grading as Grading | null });
   }
   if (type === "short_answer") {
     const acceptedAnswers = (raw.grading as { acceptedAnswers?: string[] } | null | undefined)?.acceptedAnswers;

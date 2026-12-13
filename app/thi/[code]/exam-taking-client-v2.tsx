@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import { TransitionOverlay } from "@/app/components/transition-overlay";
 import { cn } from "@/lib/cn";
 import { MAX_VIOLATIONS, resolveProctorMode, type ProctorEventType, type ProctorMode } from "@/lib/integrity";
+import { earnedPointsOf } from "@/lib/grading";
 
 /* GĐ0: `answer` và `statements[].answer`/`acceptedAnswers` KHÔNG còn được gửi cho
    học sinh (xem `page.tsx`) — payload RSC đọc được bằng mắt thường nên không
@@ -63,7 +64,8 @@ type ReviewItem = {
   text: string;
   options: string[];
   answer: string;
-  grading: { statements: { text: string; answer: boolean; points?: number }[]; acceptedAnswers: string[]; image?: string; passage?: { title: string; content: string } };
+  points?: number;
+  grading: { statements: { text: string; answer: boolean; points?: number }[]; acceptedAnswers: string[]; image?: string; passage?: { title: string; content: string }; tfScoringMode?: "tiered" | "equal" };
   explanation?: string | null;
   userAnswer: AnswerValue | null;
   correct: boolean | null;
@@ -256,21 +258,28 @@ function GuestReview({ items }: { items: ReviewItem[] }) {
 
               {q.type === "true_false" && (() => {
                 const userObj = typeof q.userAnswer === "object" && q.userAnswer !== null ? (q.userAnswer as Record<string, unknown>) : {};
-                const earned = q.grading.statements.reduce((a, s, si) => a + (userObj[String(si)] === s.answer ? (s.points || 0) : 0), 0);
-                const totalPts = q.grading.statements.reduce((a, s) => a + (s.points || 0), 0);
+                const isTiered = q.grading?.tfScoringMode === "tiered";
+                const stmts = q.grading.statements;
+                const totalPts = isTiered ? (q.points ?? 1) : stmts.reduce((a, s) => a + (s.points || 0), 0);
+                const earned = earnedPointsOf({ ...q, points: totalPts || 1 }, q.userAnswer ?? undefined);
+                const correctCount = stmts.filter((s, si) => userObj[String(si)] === s.answer).length;
                 return (
                 <div className="flex flex-col gap-1 pl-7">
-                  {q.grading.statements.map((s, si) => {
+                  {stmts.map((s, si) => {
                     const pick = userObj[String(si)];
                     const ok = pick === s.answer;
                     return (
                       <div key={si} className={cn("flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-sm", ok ? "bg-[var(--success-light)] text-[var(--success-dark)]" : pick === undefined ? "text-[var(--text-secondary)]" : "bg-[var(--danger-light)] text-[var(--danger-dark)]")}>
                         <span className="font-medium">{String.fromCharCode(97 + si)}. <MathText text={s.text} /></span>
-                        <span className="shrink-0 text-xs font-bold">{ok && s.points ? `+${s.points}đ · ` : ""}Bạn làm: {pick === true ? "Đúng" : pick === false ? "Sai" : "—"} · Đáp án đúng: {s.answer ? "Đúng" : "Sai"}</span>
+                        <span className="shrink-0 text-xs font-bold">{!isTiered && ok && s.points ? `+${s.points}đ · ` : ""}Bạn làm: {pick === true ? "Đúng" : pick === false ? "Sai" : "—"} · Đáp án đúng: {s.answer ? "Đúng" : "Sai"}</span>
                       </div>
                     );
                   })}
-                  {totalPts > 0 && <div className="pl-1 pt-0.5 text-xs font-bold text-[var(--text-muted)]">Điểm câu này: {earned}/{totalPts}đ</div>}
+                  {totalPts > 0 && (
+                    <div className="pl-1 pt-0.5 text-xs font-bold text-[var(--text-muted)]">
+                      Điểm câu này: {earned}/{totalPts}đ{isTiered ? ` (Thang 2025: đúng ${correctCount}/${stmts.length} ý)` : ""}
+                    </div>
+                  )}
                 </div>
                 );
               })()}

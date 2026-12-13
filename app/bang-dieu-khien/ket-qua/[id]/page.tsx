@@ -11,7 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { getSubjectColor } from "@/lib/subject";
-import { isQuestionCorrect, type AnswerValue } from "@/lib/grading";
+import { earnedPointsOf, isQuestionCorrect, type AnswerValue } from "@/lib/grading";
 import { MathText } from "@/components/ui/math-text";
 
 interface Question {
@@ -20,10 +20,12 @@ interface Question {
   text: string;
   options: string[];
   answer: string;
+  points?: number;
   grading?: {
     statements?: { text: string; answer: boolean; points?: number }[];
     acceptedAnswers?: string[];
     image?: string;
+    tfScoringMode?: "tiered" | "equal";
   } | null;
   explanation?: string;
   order: number;
@@ -322,11 +324,14 @@ export default function ResultPage({ params }: { params: Promise<{ id: string }>
 
                     {q.type === "true_false" && (() => {
                       const userObj = typeof userAnswer === "object" && userAnswer !== null ? (userAnswer as Record<string, unknown>) : {};
-                      const earned = (q.grading?.statements ?? []).reduce((a, s, si) => a + (userObj[String(si)] === s.answer ? (s.points || 0) : 0), 0);
-                      const totalPts = (q.grading?.statements ?? []).reduce((a, s) => a + (s.points || 0), 0);
+                      const isTiered = q.grading?.tfScoringMode === "tiered";
+                      const stmts = q.grading?.statements ?? [];
+                      const totalPts = isTiered ? (q.points ?? 1) : stmts.reduce((a, s) => a + (s.points || 0), 0);
+                      const earned = earnedPointsOf({ ...q, points: totalPts || 1 }, userAnswer);
+                      const correctCount = stmts.filter((s, si) => userObj[String(si)] === s.answer).length;
                       return (
                     <div className="flex flex-col gap-1.5 pl-7">
-                      {(q.grading?.statements ?? []).map((s, si) => {
+                      {stmts.map((s, si) => {
                         const pick = userObj[String(si)];
                         const ok = pick === s.answer;
                         return (
@@ -340,12 +345,16 @@ export default function ResultPage({ params }: { params: Promise<{ id: string }>
                           >
                             <span className="font-medium">{String.fromCharCode(97 + si)}. <MathText text={s.text} /></span>
                             <span className="shrink-0 text-xs font-black">
-                              {ok && s.points ? `+${s.points}đ · ` : ""}Bạn làm: {pick === true ? "Đúng" : pick === false ? "Sai" : "—"} · Đáp án đúng: {s.answer ? "Đúng" : "Sai"}
+                              {!isTiered && ok && s.points ? `+${s.points}đ · ` : ""}Bạn làm: {pick === true ? "Đúng" : pick === false ? "Sai" : "—"} · Đáp án đúng: {s.answer ? "Đúng" : "Sai"}
                             </span>
                           </div>
                         );
                       })}
-                      {totalPts > 0 && <div className="pl-1 text-xs font-bold text-[var(--text-muted)]">Điểm câu này: {earned}/{totalPts}đ</div>}
+                      {totalPts > 0 && (
+                        <div className="pl-1 text-xs font-bold text-[var(--text-muted)]">
+                          Điểm câu này: {earned}/{totalPts}đ{isTiered ? ` (Thang 2025: đúng ${correctCount}/${stmts.length} ý)` : ""}
+                        </div>
+                      )}
                     </div>
                       );
                     })()}
