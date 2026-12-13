@@ -423,11 +423,53 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
   const toggleTfTieredScoring = (enabled: boolean) => {
     setTfTieredScoring(enabled);
     setQuestions((prev) =>
-      prev.map((qq) =>
-        qq.type === "true_false"
-          ? { ...qq, grading: { ...qq.grading, tfScoringMode: enabled ? "tiered" : "equal" } }
-          : qq,
-      ),
+      prev.map((qq) => {
+        if (qq.type !== "true_false") return qq;
+        const stmts = qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 0.25 }];
+        if (enabled) {
+          return {
+            ...qq,
+            points: 1,
+            grading: { ...qq.grading, tfScoringMode: "tiered" },
+          };
+        }
+        const each = Number((1 / stmts.length).toFixed(4));
+        return {
+          ...qq,
+          points: 1,
+          grading: {
+            ...qq.grading,
+            tfScoringMode: "equal",
+            statements: stmts.map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : each })),
+          },
+        };
+      }),
+    );
+  };
+
+  const toggleQuestionTiered = (index: number, enabled: boolean) => {
+    setQuestions((prev) =>
+      prev.map((qq, idx) => {
+        if (idx !== index || qq.type !== "true_false") return qq;
+        const stmts = qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 0.25 }];
+        if (enabled) {
+          return {
+            ...qq,
+            points: 1,
+            grading: { ...qq.grading, tfScoringMode: "tiered" },
+          };
+        }
+        const each = Number((1 / stmts.length).toFixed(4));
+        return {
+          ...qq,
+          points: tfStatementsTotal(stmts, 1),
+          grading: {
+            ...qq.grading,
+            tfScoringMode: "equal",
+            statements: stmts.map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : each })),
+          },
+        };
+      }),
     );
   };
 
@@ -460,15 +502,14 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
     const status = requestedStatus ?? currentStatus;
     const normalizedQuestions = questions.map((qq) => {
       if (qq.type !== "true_false") return qq;
-      const base = qq.points > 0 ? qq.points : 1;
-      // Điền điểm 1 cho mệnh đề thiếu (mặc định hiển thị ở UI) thay vì chia
-      // đều theo điểm câu — tránh việc tổng điểm câu bị "phồng" mỗi lần lưu.
-      const list = (qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 1 }])
-        .map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : 1 }));
+      const isTiered = qq.grading?.tfScoringMode === "tiered";
+      const base = isTiered ? 1 : qq.points > 0 ? qq.points : 1;
+      const list = (qq.grading?.statements?.length ? qq.grading.statements : [{ text: "", answer: true, points: 0.25 }])
+        .map((s) => ({ ...s, points: typeof s.points === "number" && s.points > 0 ? s.points : 0.25 }));
       return {
         ...qq,
-        grading: { ...qq.grading, statements: list, tfScoringMode: tfTieredScoring ? "tiered" : "equal" },
-        points: tfStatementsTotal(list, base),
+        grading: { ...qq.grading, statements: list, tfScoringMode: (isTiered ? "tiered" : "equal") as "tiered" | "equal" },
+        points: isTiered ? 1 : tfStatementsTotal(list, base),
       };
     });
     const payload = { title: title.trim(), subject, description: description.trim() || undefined, durationMinutes: Number(duration), shuffleQuestions, shuffleAnswers, allowGuestAttempts: allowGuest, maxAttempts, showAnswers, showScoreImmediately: showScore, proctorMode, openAt: openAt ? new Date(openAt).toISOString() : null, closeAt: closeAt ? new Date(closeAt).toISOString() : null, status, questions: normalizedQuestions };
@@ -552,9 +593,15 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
                         <div className="flex shrink-0 items-center gap-2">
                           <span className="text-[11px] font-bold text-[var(--text-muted)]">Điểm</span>
                           {q.type === "true_false" ? (
-                            <span title="Tổng điểm các mệnh đề — sửa điểm ở từng mệnh đề bên dưới" className="grid h-10 w-40 place-items-center rounded-xl border border-[var(--surface-border)] bg-[var(--gray-100)] text-sm font-bold text-[var(--text-primary)]">
-                              {tfStatementsTotal(q.grading?.statements, q.points)}
-                            </span>
+                            q.grading?.tfScoringMode === "tiered" ? (
+                              <span title="Thang điểm 2025: 1ý=0,1 · 2ý=0,25 · 3ý=0,5 · 4ý=1,0" className="grid h-10 px-3 place-items-center rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-700">
+                                1đ (Thang 2025)
+                              </span>
+                            ) : (
+                              <span title="Tổng điểm các mệnh đề — sửa điểm ở từng mệnh đề bên dưới" className="grid h-10 w-40 place-items-center rounded-xl border border-[var(--surface-border)] bg-[var(--gray-100)] text-sm font-bold text-[var(--text-primary)]">
+                                {tfStatementsTotal(q.grading?.statements, q.points)}
+                              </span>
+                            )
                           ) : (
                             <NumberInput value={q.points} onChange={(v)=>updateQuestion(i,{points:v})} min={0.25} max={20} step={0.25} className="w-40"/>
                           )}
@@ -602,7 +649,36 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
 
                       {q.type === "mcq" && <div className="mt-3 grid gap-2 md:grid-cols-2">{q.options.map((opt, oi) => { const letter=String.fromCharCode(65+oi); const selected=q.answer===letter; return <div key={letter} className={cn("flex items-center gap-2 rounded-xl border p-3 sm:p-2.5", selected ? "border-[var(--success)] bg-[var(--success-light)]" : "border-[var(--surface-border)] bg-[var(--surface-card)]")}><button onClick={()=>updateQuestion(i,{answer:letter})} className={cn("grid h-10 sm:h-7 w-10 sm:w-7 place-items-center rounded-full text-xs font-black",selected?"bg-[var(--success)] text-white":"bg-[var(--gray-100)] text-[var(--text-secondary)]")}>{letter}</button><input value={opt} onChange={(e)=>{const options=[...q.options]; options[oi]=e.target.value; updateQuestion(i,{options});}} placeholder={`Đáp án ${letter}`} className="min-w-0 flex-1 bg-transparent text-sm outline-none"/></div>;})}</div>}
 
-                      {q.type === "true_false" && <div className="mt-3 flex flex-col gap-2">{(q.grading?.statements || [{text:"",answer:true}]).map((s,si)=><div key={si} className="flex flex-wrap gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-2.5"><input value={s.text} onChange={(e)=>{const statements=[...(q.grading?.statements||[])]; statements[si]={...statements[si],text:e.target.value}; updateQuestion(i,{grading:{...q.grading,statements}})}} placeholder={`Mệnh đề ${si+1}`} className="min-w-0 flex-1 bg-transparent text-sm outline-none"/><Dropdown value={String(s.answer)} onChange={(v)=>{const statements=[...(q.grading?.statements||[])]; statements[si]={...statements[si],answer:v==="true"}; updateQuestion(i,{grading:{...q.grading,statements}})}} options={[{value:"true",label:"Đúng"},{value:"false",label:"Sai"}]} size="sm" className="w-24 shrink-0" ariaLabel={`Đáp án mệnh đề ${si+1}`}/><NumberInput compact value={s.points ?? 1} onChange={(v)=>{const statements=[...(q.grading?.statements||[])].map((st,idx)=>idx===si?{...st,points:v}:st); updateQuestion(i,{grading:{...q.grading,statements},points:tfStatementsTotal(statements,q.points)})}} min={0.25} max={20} step={0.25} className="w-20 shrink-0"/><button title="Xóa mệnh đề" onClick={()=>{const raw=(q.grading?.statements||[]).filter((_,idx)=>idx!==si); const statements=raw.length?raw:[{text:"",answer:true,points:1}]; updateQuestion(i,{grading:{...q.grading,statements},points:tfStatementsTotal(statements,q.points)})}} className="grid h-10 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--danger-light)] hover:text-[var(--danger)]"><Trash2 size={14}/></button></div>)}<div className="flex flex-wrap items-center justify-between gap-2"><Button size="sm" variant="outline" onClick={()=>{const statements=[...(q.grading?.statements||[]),{text:"",answer:true,points:1}]; updateQuestion(i,{grading:{...q.grading,statements},points:tfStatementsTotal(statements,q.points)})}}>+ Thêm mệnh đề</Button><span className="text-xs font-bold text-[var(--text-muted)]">Tổng: {tfStatementsTotal(q.grading?.statements, q.points)} điểm</span></div></div>}
+                      {q.type === "true_false" && (() => {
+                        const isTiered = q.grading?.tfScoringMode === "tiered";
+                        return (
+                          <div className="mt-3 flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2">
+                              <div>
+                                <p className="text-xs font-bold text-[var(--text-primary)]">Cách tính điểm mới (1ý=0,1 · 2ý=0,25 · 3ý=0,5 · 4ý=1,0)</p>
+                                <p className="text-[11px] text-[var(--text-muted)]">{isTiered ? "Đang bật: mỗi câu cố định 1 điểm, bỏ chia điểm từng ý." : "Đang tắt: tự nhập điểm riêng cho từng ý bên dưới."}</p>
+                              </div>
+                              <Checkbox checked={isTiered} onChange={(v) => toggleQuestionTiered(i, v)} />
+                            </div>
+                            {(q.grading?.statements || [{text:"",answer:true}]).map((s,si)=>(
+                              <div key={si} className="flex flex-wrap gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-2.5">
+                                <input value={s.text} onChange={(e)=>{const statements=[...(q.grading?.statements||[])]; statements[si]={...statements[si],text:e.target.value}; updateQuestion(i,{grading:{...q.grading,statements}})}} placeholder={`Mệnh đề ${si+1}`} className="min-w-0 flex-1 bg-transparent text-sm outline-none"/>
+                                <Dropdown value={String(s.answer)} onChange={(v)=>{const statements=[...(q.grading?.statements||[])]; statements[si]={...statements[si],answer:v==="true"}; updateQuestion(i,{grading:{...q.grading,statements}})}} options={[{value:"true",label:"Đúng"},{value:"false",label:"Sai"}]} size="sm" className="w-24 shrink-0" ariaLabel={`Đáp án mệnh đề ${si+1}`}/>
+                                {!isTiered && (
+                                  <NumberInput compact value={s.points ?? 0.25} onChange={(v)=>{const statements=[...(q.grading?.statements||[])].map((st,idx)=>idx===si?{...st,points:v}:st); updateQuestion(i,{grading:{...q.grading,statements},points:tfStatementsTotal(statements,q.points)})}} min={0.25} max={20} step={0.25} className="w-20 shrink-0"/>
+                                )}
+                                <button title="Xóa mệnh đề" onClick={()=>{const raw=(q.grading?.statements||[]).filter((_,idx)=>idx!==si); const statements=raw.length?raw:[{text:"",answer:true,points:0.25}]; updateQuestion(i,{grading:{...q.grading,statements},points:isTiered?1:tfStatementsTotal(statements,q.points)})}} className="grid h-10 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--danger-light)] hover:text-[var(--danger)]"><Trash2 size={14}/></button>
+                              </div>
+                            ))}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <Button size="sm" variant="outline" onClick={()=>{const statements=[...(q.grading?.statements||[]),{text:"",answer:true,points:0.25}]; updateQuestion(i,{grading:{...q.grading,statements},points:isTiered?1:tfStatementsTotal(statements,q.points)})}}>+ Thêm mệnh đề</Button>
+                              <span className="text-xs font-bold text-[var(--text-muted)]">
+                                {isTiered ? "Tổng: 1 điểm (thang mới)" : `Tổng: ${tfStatementsTotal(q.grading?.statements, q.points)} điểm`}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {q.type === "short_answer" && <div className="mt-3"><p className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Đáp án chấp nhận</p>{(q.grading?.acceptedAnswers||[""]).map((a,ai)=><div key={ai} className="mb-2 flex gap-2"><input value={a} onChange={(e)=>{const arr=[...(q.grading?.acceptedAnswers||[])]; arr[ai]=e.target.value; updateQuestion(i,{grading:{...q.grading,acceptedAnswers:arr}})}} placeholder="Ví dụ: 42 hoặc 42.0" className="flex-1 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-2.5 text-sm outline-none focus:border-[var(--primary)]"/></div>)}<Button size="sm" variant="outline" onClick={()=>updateQuestion(i,{grading:{...q.grading,acceptedAnswers:[...(q.grading?.acceptedAnswers||[]),""]}})}>+ Thêm đáp án</Button></div>}
 
@@ -625,6 +701,7 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
                   if (!group.length) return null;
                   const subTotal = Number(group.reduce((s, q) => s + (q.points || 0), 0).toFixed(2));
                   const label = t === "mcq" ? "Trắc nghiệm" : t === "true_false" ? "Đúng / Sai" : t === "short_answer" ? "Trả lời ngắn" : "Tự luận";
+                  const allTfTiered = t === "true_false" && group.every((q) => q.grading?.tfScoringMode === "tiered");
                   const val = sectionPointInputs[t] ?? String(group[0].points ?? 1);
                   return (
                     <div key={t} className="rounded-xl border border-[var(--surface-border)] bg-[var(--gray-50)] p-2.5">
@@ -632,22 +709,26 @@ export function TaoDeThiEditor({ editId, initialExam }: { editId: string | null;
                         <span className="font-bold text-[var(--text-primary)]">{label} ({group.length} câu)</span>
                         <span className="font-semibold text-[var(--primary)]">= {subTotal}đ</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          step="0.05"
-                          min="0.05"
-                          value={val}
-                          onChange={(e) => setSectionPointInputs((p) => ({ ...p, [t]: e.target.value }))}
-                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applySectionPoints(t); } }}
-                          className="h-8 w-20 rounded-lg border border-[var(--surface-border)] bg-white px-2 text-xs font-semibold outline-none focus:border-[var(--primary)]"
-                          aria-label={`Điểm mỗi câu ${label}`}
-                        />
-                        <span className="text-[11px] text-[var(--text-muted)]">đ/câu</span>
-                        <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[11px]" onClick={() => applySectionPoints(t, val)}>
-                          Áp dụng
-                        </Button>
-                      </div>
+                      {allTfTiered ? (
+                        <p className="text-[11px] font-medium text-emerald-700">Đang bật thang điểm mới: cố định 1đ/câu</p>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.05"
+                            min="0.05"
+                            value={val}
+                            onChange={(e) => setSectionPointInputs((p) => ({ ...p, [t]: e.target.value }))}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applySectionPoints(t); } }}
+                            className="h-8 w-20 rounded-lg border border-[var(--surface-border)] bg-white px-2 text-xs font-semibold outline-none focus:border-[var(--primary)]"
+                            aria-label={`Điểm mỗi câu ${label}`}
+                          />
+                          <span className="text-[11px] text-[var(--text-muted)]">đ/câu</span>
+                          <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[11px]" onClick={() => applySectionPoints(t, val)}>
+                            Áp dụng
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
