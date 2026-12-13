@@ -60,6 +60,114 @@ interface Run {
   bold: boolean;
 }
 
+function unescapeXmlText(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Chuyển chỉ số trên/dưới thô (`T_{2 }`, `V_{1}`, `18^{∘}C`) ngoài `$…$`
+ * sang LaTeX `$…$` gọn đẹp và gộp các phép so sánh liền kề (`$T_{2} > T_{1}$`).
+ */
+function wrapSubSupLatex(input: string): string {
+  // Không bọc LaTeX trên dòng đáp án ngắn ("ĐS: 24 mm^{3}") để ô nhập giữ nguyên text
+  if (/^\s*(?:đáp\s*án|đáp\s*số|đs|answer)\s*[:\-]/i.test(input)) {
+    return input.replace(/([_^])\{([^}]*)\}/g, (_, op, inner) => `${op}{${inner.trim()}}`);
+  }
+  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\$[^$\n]+?\$|\\\([\s\S]+?\\\))/g;
+  const parts: string[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = mathRe.exec(input)) !== null) {
+    if (m.index > last) parts.push(convertPlainSubSup(input.slice(last, m.index)));
+    parts.push(m[0]);
+    last = m.index + m[0].length;
+  }
+  if (last < input.length) parts.push(convertPlainSubSup(input.slice(last)));
+  return parts
+    .join("")
+    // Gộp `$T_{2}$ > $T_{1}$` hoặc `$T_{2}$=$T_{1}$` thành `$T_{2} > T_{1}$`
+    .replace(/\$([^$\n]+)\$\s*([=<>≤≥≠∼~+\-*/×·])\s*\$([^$\n]+)\$/g, (_, a, op, b) => {
+      const texOp =
+        op === "≤" ? "\\le"
+        : op === "≥" ? "\\ge"
+        : op === "≠" ? "\\ne"
+        : op === "∼" ? "\\sim"
+        : op === "×" ? "\\times"
+        : op === "·" ? "\\cdot"
+        : op;
+      return `$${a.trim()} ${texOp} ${b.trim()}$`;
+    });
+}
+
+function convertPlainSubSup(seg: string): string {
+  return seg.replace(
+    /([A-Za-z0-9α-ωΑ-Ωμ]+(?:\s*[_^]\{[^}]+\})+(?:[A-Za-zα-ωΑ-Ωμ]+)?)/g,
+    (match) => {
+      const cleaned = match
+        .replace(/\s*([_^])\{([^}]*)\}/g, (_, op, inner) => `${op}{${inner.trim()}}`)
+        .replace(/∘/g, "\\circ");
+      // Nếu kết thúc bằng chữ đơn vị sau số mũ độ (vd `18^{\circ}C`) → `18^{\circ}\text{C}`
+      const withUnit = cleaned.replace(/(\^\{\\circ\})([A-Za-z]+)$/, "$1\\text{$2}");
+      return `$${withUnit}$`;
+    },
+  );
+}
+
+/**
+ * Giữ lại định dạng nhấn mạnh `**đậm**` và `<u>gạch chân</u>` cho các từ khóa
+ * quan trọng trong câu hỏi (vd: *sai*, **không**, GIẢM BỚT), bỏ qua nếu cả đoạn
+ * đều được bôi đậm/gạch chân hoặc là tiền tố "Câu N.".
+ */
+function formatRunsWithEmphasis(runs: Run[]): string {
+  const nonWs = runs.filter((r) => r.text.trim().length > 0);
+  if (!nonWs.length) return "";
+  const allBold = nonWs.every((r) => r.bold);
+  const allUnderline = nonWs.every((r) => r.underline);
+
+  type Span = { text: string; bold: boolean; underline: boolean };
+  const merged: Span[] = [];
+  for (const r of runs) {
+    const b = !allBold && r.bold;
+    const u = !allUnderline && r.underline;
+    const prev = merged[merged.length - 1];
+    if (prev && prev.bold === b && prev.underline === u) {
+      prev.text += r.text;
+    } else {
+      merged.push({ text: r.text, bold: b, underline: u });
+    }
+  }
+
+  const raw = merged
+    .map((s, idx) => {
+      let t = s.text;
+      if (!t.trim()) return t;
+      // Không bọc tiền tố "Câu N." / "Bài N." / "Phần I." nếu GV lỡ tô đậm
+      if (idx === 0 && /^(?:Câu|Question|Bài|Phần)\s+\d+[.:]?\s*$/i.test(t.trim())) {
+        return t;
+      }
+      // Không bọc công thức LaTeX hoặc ký tự $ trong **...** / <u>...</u>
+      if (t.includes("$")) return t;
+      if (!s.bold && !s.underline) return t;
+      const lead = /^\s*/.exec(t)?.[0] ?? "";
+      const trail = /\s*$/.exec(t)?.[0] ?? "";
+      let core = t.slice(lead.length, t.length - trail.length);
+      if (!core) return t;
+      if (s.underline) core = `<u>${core}</u>`;
+      if (s.bold) core = `**${core}**`;
+      return `${lead}${core}${trail}`;
+    })
+    .join("")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+
+  return wrapSubSupLatex(raw);
+}
+
 /** Tách các run trong 1 đoạn, kèm màu chữ, highlight, gạch chân, in đậm. */
 function parseRuns(paraXml: string): Run[] {
   const runs: Run[] = [];
@@ -86,20 +194,27 @@ function parseRuns(paraXml: string): Run[] {
     const vAlign = vAlignMatch ? vAlignMatch[1] : null;
     let text = "";
     // w:t thường; BỎ w:instrText (mã field như PAGE — rác); tab/break giữ chỗ.
-    // Mỗi nhánh alternation riêng để tag tự đóng không nuốt chữ phía sau.
+    // Chú ý kiểm tra <w:tab trước <w:t vì "<w:tab/>".startsWith("<w:t") là true!
     const parts: string[] = [];
     const tokenRe = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab[^>]*\/>|<w:br[^>]*\/>|<w:noBreakHyphen[^>]*\/>/g;
     let t: RegExpExecArray | null;
     while ((t = tokenRe.exec(inner)) !== null) {
       const full = t[0];
-      if (full.startsWith("<w:t")) parts.push(t[1]);
-      else if (full.startsWith("<w:tab")) parts.push(" ");
+      if (full.startsWith("<w:tab")) parts.push(" ");
       else if (full.startsWith("<w:br")) parts.push("\n");
-      else parts.push("-");
+      else if (full.startsWith("<w:noBreakHyphen")) parts.push("-");
+      else if (t[1] !== undefined) parts.push(unescapeXmlText(t[1]));
     }
     text = parts.join("");
-    if (vAlign === "superscript" && text.trim()) text = `^{${text}}`;
-    else if (vAlign === "subscript" && text.trim()) text = `_{${text}}`;
+    if (vAlign === "superscript" && text.trim()) {
+      const lead = /^\s*/.exec(text)?.[0] ?? "";
+      const trail = /\s*$/.exec(text)?.[0] ?? "";
+      text = `${lead}^{${text.trim()}}${trail}`;
+    } else if (vAlign === "subscript" && text.trim()) {
+      const lead = /^\s*/.exec(text)?.[0] ?? "";
+      const trail = /\s*$/.exec(text)?.[0] ?? "";
+      text = `${lead}_{${text.trim()}}${trail}`;
+    }
     if (text) runs.push({ text, color, highlight, underline, bold });
   }
   return runs;
@@ -115,50 +230,52 @@ interface OptionSeg {
   hasBold: boolean;
 }
 
-/** Chia nhỏ các run nếu trong 1 run có chứa nhiều lựa chọn dính liền
- *  (vd run chứa "A. Hà Nội    B. Đà Nẵng") để mỗi lựa chọn có run riêng
- *  giữ nguyên định dạng (màu, đậm, gạch chân). */
-function subdivideRuns(runs: Run[]): Run[] {
-  const result: Run[] = [];
-  const optSplitRe = /(?<=[\s\t.,;:()"'$]|^)([A-F])[\.\)\:](?=[\sA-Za-zÀ-ỹ0-9$\\\(\[{]|$)/g;
+/** Cắt mảng runs tại các vị trí ký tự chỉ định, giữ nguyên thuộc tính từng mảnh run. */
+function sliceRunsAt(runs: Run[], cutPoints: number[]): Run[][] {
+  const sorted = [...new Set(cutPoints.filter((c) => c > 0))].sort((a, b) => a - b);
+  const chunks: Run[][] = [[]];
+  let cutIdx = 0;
+  let pos = 0;
+
   for (const r of runs) {
-    const text = r.text;
-    const marks: number[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = optSplitRe.exec(text)) !== null) {
-      if (m.index > 0) marks.push(m.index);
-    }
-    if (!marks.length) {
-      result.push(r);
-      continue;
-    }
-    let last = 0;
-    for (const pos of marks) {
-      if (pos > last) {
-        result.push({ ...r, text: text.slice(last, pos) });
-        last = pos;
+    let offset = 0;
+    while (cutIdx < sorted.length && sorted[cutIdx] < pos + r.text.length) {
+      const localCut = sorted[cutIdx] - pos;
+      if (localCut > offset) {
+        chunks[chunks.length - 1].push({ ...r, text: r.text.slice(offset, localCut) });
+        offset = localCut;
       }
+      chunks.push([]);
+      cutIdx++;
     }
-    if (last < text.length) {
-      result.push({ ...r, text: text.slice(last) });
+    if (offset < r.text.length) {
+      chunks[chunks.length - 1].push({ ...r, text: r.text.slice(offset) });
     }
+    pos += r.text.length;
   }
-  return result;
+  return chunks.filter((c) => c.length > 0);
 }
 
 /** Cắt 1 đoạn văn thành các lựa chọn A/B/C/D/E/F (nhiều đáp án hay nằm chung
- *  1 đoạn, cách nhau bằng tab). Giữ màu từng run để phát hiện đáp án tô màu,
- *  highlight, gạch chân hoặc in đậm ở chữ cái HOẶC ở nội dung. */
+ *  1 đoạn, cách nhau bằng tab hoặc nằm khác run giữa chữ cái và dấu chấm).
+ *  Giữ màu từng run để phát hiện đáp án tô màu, highlight, gạch chân hoặc in đậm. */
 function splitOptions(rawRuns: Run[]): { stem?: string; segs: OptionSeg[] } {
-  const runs = subdivideRuns(rawRuns);
+  const full = rawRuns.map((r) => r.text).join("");
+  const optSplitRe = /(?<=[\s\t.,;:()"'$]|^)([A-F])[\.\)\:](?=[\sA-Za-zÀ-ỹ0-9$\\\(\[{]|$)/g;
+  const cutPoints: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = optSplitRe.exec(full)) !== null) {
+    cutPoints.push(m.index);
+  }
+  const chunks = sliceRunsAt(rawRuns, cutPoints);
   const segs: OptionSeg[] = [];
-  let cur: Run[] = [];
   let stem = "";
-  const flush = () => {
-    if (!cur.length) return;
-    const text = cur.map((r) => r.text).join("").replace(/[ \t]+/g, " ").trim();
-    const lm = /^([A-F])[\.\)\:]/.exec(text);
+
+  for (const cur of chunks) {
+    const rawText = cur.map((r) => r.text).join("").replace(/[ \t]+/g, " ").trim();
+    const lm = /^([A-F])[\.\)\:]/.exec(rawText);
     if (lm) {
+      const text = wrapSubSupLatex(rawText);
       const hasColor = cur.some((r) => isAnswerColor(r.color));
       const hasHighlight = cur.some((r) => r.highlight !== null);
       const hasUnderline = cur.some((r) => r.underline && r.text.trim().length > 0);
@@ -173,15 +290,9 @@ function splitOptions(rawRuns: Run[]): { stem?: string; segs: OptionSeg[] } {
         hasBold,
       });
     } else if (segs.length === 0 && !stem) {
-      stem = text;
+      stem = formatRunsWithEmphasis(cur);
     }
-    cur = [];
-  };
-  for (const r of runs) {
-    if (/^[A-F][\.\)\:]/.test(r.text.trim()) && cur.length > 0) flush();
-    cur.push(r);
   }
-  flush();
 
   // Phát hiện gạch chân hoặc in đậm đặc trưng: nếu trong nhóm lựa chọn (>=2),
   // chỉ duy nhất 1 phương án có gạch chân hoặc in đậm (trong khi các phương án khác không có)
@@ -500,7 +611,6 @@ export function extractDocxText(docxBuffer: Buffer): DocxExtract {
         continue;
       }
       const runs = parseRuns(pm[2]);
-      let text = runs.map((r) => r.text).join("").replace(/[ \t]+/g, " ").trim();
       // PARSE-5: paragraph có numbering tự động → sinh tiền tố "Câu N." (theo
       // lvlText của numId). Bộ đếm RIÊNG cho từng numId (mỗi list tự đếm từ start).
       const numId = /<w:numId w:val="(\d+)"/.exec(pm[2])?.[1];
@@ -509,8 +619,11 @@ export function extractDocxText(docxBuffer: Buffer): DocxExtract {
         const count = (numCounters.get(numId) ?? def.start - 1) + 1;
         numCounters.set(numId, count);
         const prefix = def.lvlText.replace(/%\d+/g, String(count)).trim();
-        if (prefix) text = `${prefix} ${text}`.trim();
+        if (prefix) {
+          runs.unshift({ text: `${prefix} `, color: null, highlight: null, underline: false, bold: false });
+        }
       }
+      const text = runs.map((r) => r.text).join("").replace(/[ \t]+/g, " ").trim();
       if (!text) continue;
       paraCount++;
       // Đề Đúng/Sai: giáo viên gạch chân, in đậm hoặc tô màu các mệnh đề ĐÚNG (không highlight) —
@@ -529,10 +642,11 @@ export function extractDocxText(docxBuffer: Buffer): DocxExtract {
         allSegs.push(...segs);
         lines.push({ text: segs.map((s) => s.text).join("  "), marked: segs.some((s) => s.marked), segs });
       } else if (!stem) {
+        const formatted = formatRunsWithEmphasis(runs);
         if (markedTf && /^[a-d]\s*[.)]/.test(text)) {
-          lines.push({ text: `${text} ${ANSWER_MARK}`, marked: true, segs: [] });
+          lines.push({ text: `${formatted} ${ANSWER_MARK}`, marked: true, segs: [] });
         } else {
-          lines.push({ text, marked: false, segs: [] });
+          lines.push({ text: formatted, marked: false, segs: [] });
         }
       }
     }
