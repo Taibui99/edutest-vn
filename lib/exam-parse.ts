@@ -81,16 +81,26 @@ function joinStemLines(lines: string[]): string {
  *  marker (`marked` = dòng có đánh dấu đáp án, kể cả mệnh đề Đúng/Sai). */
 function extractMarker(line: string): { line: string; letter: string | null; marked: boolean } {
   const marked = line.includes(ANSWER_MARK);
-  if (!marked) return { line, letter: null, marked: false };
+  const starOpt = /(?:^|[\s\t])\*([A-D])[.)]/i.test(line);
+  if (!marked && !starOpt) return { line, letter: null, marked: false };
   let letter: string | null = null;
+  let cleanedLine = line;
   for (const seg of splitOptionLine(line)) {
+    const sm = /^\*([A-D])[.)]/.exec(seg.trim());
+    if (sm) {
+      letter = sm[1].toUpperCase();
+      continue;
+    }
     if (!seg.includes(ANSWER_MARK)) continue;
     // CHỈ chữ hoa A–D: "a)" là mệnh đề Đúng/Sai, không phải lựa chọn MCQ.
     const m = /^([A-D])[.)]/.exec(seg);
     letter = m ? m[1] : null;
     break;
   }
-  return { line: clean(line), letter, marked };
+  if (starOpt) {
+    cleanedLine = cleanedLine.replace(/(^|[\s\t])\*([A-D][.)])/g, "$1$2");
+  }
+  return { line: clean(cleanedLine), letter, marked: marked || starOpt };
 }
 
 /** Token Đúng/Sai: "Đúng, Sai, Đúng" hoặc ngắn "Đ – S – Đ – S" (đề 2025). */
@@ -210,7 +220,7 @@ const newSeg = (number: number | null, section = 1, labelPrefix = "Câu"): Seg =
 /** Gộp 1 dòng lựa chọn vào seg (hỗ trợ nhiều đáp án chung dòng). */
 function pushOptionLine(seg: Seg, line: string) {
   for (const p of splitOptionLine(line)) {
-    const om = /^([A-Da-d])[.)]\s*(.*)$/.exec(p);
+    const om = /^\*?([A-Da-d])[.)]\s*(.*)$/.exec(p);
     // Bỏ dấu phân cách cuối (từ ô bảng nối "A. Jun ; B. Oát").
     const text = (om ? om[2] : p).trim().replace(/[\s;,]+$/, "").trim();
     seg.options.push({ text });

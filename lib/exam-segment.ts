@@ -22,7 +22,7 @@ export interface TextBlock {
   note: string;
 }
 
-const OPT_START = /^[A-F][\.\)\:]/;
+const OPT_START = /^\*?[A-F][\.\)\:]/;
 
 /**
  * Cắt 1 dòng thành nhiều đáp án nếu chúng nằm chung dòng ("A. x B. y",
@@ -34,11 +34,12 @@ export function splitOptionLine(line: string): string[] {
   const marks: number[] = [];
   // `$` trong lookbehind: đề chèn công thức LaTeX dính liền lựa chọn
   // ("$T(K)=…$B. $t(…)=…$") — không có khoảng trắng trước "B.".
-  const re = /(?<=[\s.,;:()"'$]|^)([A-F])[\.\)\:](?=[\sA-Za-zÀ-ỹ$\\\(\[{]|$)/g;
+  const re = /(?<=[\s.,;:()"'$]|^)(\*?[A-F])[\.\)\:](?=[\sA-Za-zÀ-ỹ$\\\(\[{]|$)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(line)) !== null) {
     // Chặn trường hợp chữ cái kết thúc câu ở cuối dòng (vd "vật B.", "vật A.") bị tách thành lựa chọn rỗng
-    if (m.index > 0 && !/\S/.test(line.slice(m.index + 2))) continue;
+    const afterDot = m.index + m[1].length + 1;
+    if (m.index > 0 && !/\S/.test(line.slice(afterDot))) continue;
     marks.push(m.index);
   }
   if (!marks.length) return [line];

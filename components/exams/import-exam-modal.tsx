@@ -6,6 +6,8 @@ import {
   BookOpen,
   Check,
   Clock3,
+  Copy,
+  FileCode2,
   FileUp,
   ListChecks,
   Loader2,
@@ -17,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { importExamFile, type GenerateOptions, type ImportMode, type ImportStage } from "@/lib/import-exam";
+import { formatExamToRawText } from "@/lib/exam-raw";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MathText, hasMath } from "@/components/ui/math-text";
@@ -195,6 +198,63 @@ export function ImportExamModal({
   const [parseIssues, setParseIssues] = useState<string[]>([]);
   const [solveBusy, setSolveBusy] = useState<number | null>(null);
   const [solveError, setSolveError] = useState("");
+  const [rawOpen, setRawOpen] = useState(false);
+  const [rawText, setRawText] = useState("");
+  const [rawCopied, setRawCopied] = useState(false);
+
+  const startFromRaw = async () => {
+    if (!rawText.trim()) return;
+    setFile(null);
+    setText(rawText);
+    setMode("parse");
+    setError("");
+    setSolveError("");
+    setActiveStage("upload");
+    setView("processing");
+    try {
+      const { result, meta } = await importExamFile(
+        null,
+        (s) => setActiveStage(s),
+        { mode: "parse", text: rawText },
+      );
+      const parsed = parseImportResult(result);
+      const items = (parsed.questions ?? []).map(toReviewItem);
+      if (items.length === 0) throw new Error("Không tạo được câu hỏi nào từ văn bản này.");
+      setPayload(parsed);
+      setParseIssues(
+        Array.isArray(meta?.parseIssues)
+          ? (meta.parseIssues as { question?: number | null; message?: string }[]).map((x) =>
+              x?.question ? `Câu ${x.question}: ${x?.message ?? ""}` : String(x?.message ?? ""),
+            )
+          : [],
+      );
+      setEngine({ provider: "rule" });
+      setJudgeInfo(null);
+      setReviewed(items);
+      setRawOpen(false);
+      setActiveStage("done");
+      setView("review");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Không thể đọc văn bản này");
+      setView("error");
+    }
+  };
+
+  const openRawPanel = () => {
+    if (!rawOpen) {
+      setRawText(formatExamToRawText(reviewed));
+      setRawCopied(false);
+    }
+    setRawOpen((v) => !v);
+  };
+
+  const copyRawText = async () => {
+    try {
+      await navigator.clipboard.writeText(rawText);
+      setRawCopied(true);
+      setTimeout(() => setRawCopied(false), 2000);
+    } catch { /* ignore */ }
+  };
 
   const reset = () => {
     setView("select");
@@ -329,6 +389,8 @@ export function ImportExamModal({
       if (items.length === 0) throw new Error("Không tạo được câu hỏi nào. Thử thêm nội dung hoặc đổi sang AI đọc tài liệu.");
       setPayload(parsed);
       setReviewed(items);
+      setRawOpen(false);
+      setRawText("");
       setActiveStage("done");
       setView("review");
     } catch (e) {
@@ -755,6 +817,36 @@ D. 4
                   </div>
                 ) : null}
 
+                {rawOpen ? (
+                  <div className="rounded-2xl border border-[var(--primary)]/30 bg-[var(--surface-bg)] p-4">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[var(--text-primary)]">Văn bản chuẩn (Raw + LaTeX)</p>
+                        <p className="text-xs text-[var(--text-muted)]">Bạn có thể copy ra ngoài hoặc chỉnh sửa trực tiếp công thức/đáp án rồi bấm &quot;Đọc lại từ văn bản này&quot;.</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={copyRawText}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--gray-100)]"
+                        >
+                          {rawCopied ? <Check size={13} className="text-[var(--success)]" /> : <Copy size={13} />}
+                          {rawCopied ? "Đã copy" : "Copy văn bản"}
+                        </button>
+                        <Button type="button" size="sm" onClick={startFromRaw} className="h-8 px-3 text-xs">
+                          Đọc lại từ văn bản này
+                        </Button>
+                      </div>
+                    </div>
+                    <textarea
+                      value={rawText}
+                      onChange={(e) => setRawText(e.target.value)}
+                      rows={12}
+                      className="w-full rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--primary)]"
+                    />
+                  </div>
+                ) : null}
+
                 {solveError ? (
                   <div className="rounded-xl border border-[var(--danger-light)] bg-[var(--danger-light)] px-4 py-3 text-sm font-medium text-[var(--danger)]">{solveError}</div>
                 ) : null}
@@ -967,13 +1059,22 @@ D. 4
 
         {view === "review" ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--surface-border)] bg-[var(--surface-card)] px-5 py-4 sm:px-7">
-            <button
-              type="button"
-              onClick={reset}
-              className="flex items-center gap-1.5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-4 py-2.5 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-bg)]"
-            >
-              <RotateCcw size={15} /> Chạy lại
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={reset}
+                className="flex items-center gap-1.5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-4 py-2.5 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-bg)]"
+              >
+                <RotateCcw size={15} /> Chạy lại
+              </button>
+              <button
+                type="button"
+                onClick={openRawPanel}
+                className={`flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${rawOpen ? "border-[var(--primary)] bg-[var(--primary-light)] text-[var(--primary)]" : "border-[var(--surface-border)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:bg-[var(--surface-bg)]"}`}
+              >
+                <FileCode2 size={15} /> {rawOpen ? "Ẩn văn bản Raw" : "Xem / Sửa văn bản Raw"}
+              </button>
+            </div>
             <Button type="button" onClick={apply} disabled={reviewed.length === 0} className="justify-center gap-2">
               <Check size={16} /> Áp dụng {reviewed.filter(isCompleteQuestion).length} câu vào đề
             </Button>
