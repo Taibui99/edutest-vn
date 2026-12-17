@@ -82,7 +82,7 @@ export function validateQuestion(question: NormalizedQuestion, index?: number) {
 
   switch (question.type) {
     case "mcq": {
-      const uniqueOptions = new Set(question.options.map((option) => option.toLowerCase()));
+      const uniqueOptions = new Set(question.options.map((option) => option.trim()));
       const answerIndex = question.answer.charCodeAt(0) - 65;
       if (question.options.length < 2 || question.options.length > 4 || uniqueOptions.size !== question.options.length) {
         return `${prefix}Trắc nghiệm cần từ 2-4 đáp án không trùng nhau`;
