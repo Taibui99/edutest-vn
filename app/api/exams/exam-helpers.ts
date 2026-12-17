@@ -76,33 +76,34 @@ export function normalizeQuestions(questions: IncomingQuestion[]): NormalizedQue
   });
 }
 
-export function validateQuestion(question: NormalizedQuestion) {
-  if (!question.text) return "Câu hỏi không được để trống";
+export function validateQuestion(question: NormalizedQuestion, index?: number) {
+  const prefix = typeof index === "number" ? `Câu ${index + 1}: ` : "";
+  if (!question.text) return `${prefix}Câu hỏi không được để trống`;
 
   switch (question.type) {
     case "mcq": {
       const uniqueOptions = new Set(question.options.map((option) => option.toLowerCase()));
       const answerIndex = question.answer.charCodeAt(0) - 65;
       if (question.options.length < 2 || question.options.length > 4 || uniqueOptions.size !== question.options.length) {
-        return "Trắc nghiệm cần từ 2-4 đáp án không trùng nhau";
+        return `${prefix}Trắc nghiệm cần từ 2-4 đáp án không trùng nhau`;
       }
       if (!["A", "B", "C", "D"].includes(question.answer) || answerIndex < 0 || answerIndex >= question.options.length) {
-        return "Đáp án đúng của câu trắc nghiệm không hợp lệ";
+        return `${prefix}Đáp án đúng của câu trắc nghiệm không hợp lệ`;
       }
       return null;
     }
     case "true_false": {
       const grading = question.grading as { statements?: Array<{ text?: string; answer?: boolean }> } | undefined;
-      if (!grading?.statements || grading.statements.length === 0) return "Câu Đúng/Sai cần ít nhất một mệnh đề";
+      if (!grading?.statements || grading.statements.length === 0) return `${prefix}Câu Đúng/Sai cần ít nhất một mệnh đề`;
       if (grading.statements.some((s) => !String(s.text || "").trim() || typeof s.answer !== "boolean")) {
-        return "Mỗi mệnh đề Đúng/Sai cần nội dung và đáp án";
+        return `${prefix}Mỗi mệnh đề Đúng/Sai cần nội dung và đáp án`;
       }
       return null;
     }
     case "short_answer": {
       const grading = question.grading as { acceptedAnswers?: string[] } | undefined;
       const accepted = Array.isArray(grading?.acceptedAnswers) ? grading.acceptedAnswers.filter((x) => String(x).trim()) : [];
-      return accepted.length ? null : "Câu trả lời ngắn cần ít nhất một đáp án chấp nhận";
+      return accepted.length ? null : `${prefix}Câu trả lời ngắn cần ít nhất một đáp án chấp nhận`;
     }
     case "essay":
       return null;
