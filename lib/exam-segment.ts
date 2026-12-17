@@ -36,7 +36,11 @@ export function splitOptionLine(line: string): string[] {
   // ("$T(K)=…$B. $t(…)=…$") — không có khoảng trắng trước "B.".
   const re = /(?<=[\s.,;:()"'$]|^)([A-F])[\.\)\:](?=[\sA-Za-zÀ-ỹ$\\\(\[{]|$)/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(line)) !== null) marks.push(m.index);
+  while ((m = re.exec(line)) !== null) {
+    // Chặn trường hợp chữ cái kết thúc câu ở cuối dòng (vd "vật B.", "vật A.") bị tách thành lựa chọn rỗng
+    if (m.index > 0 && !/\S/.test(line.slice(m.index + 2))) continue;
+    marks.push(m.index);
+  }
   if (!marks.length) return [line];
 
   const leading = line.slice(0, marks[0]).trim();
